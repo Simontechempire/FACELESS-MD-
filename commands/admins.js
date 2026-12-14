@@ -38,7 +38,8 @@ module.exports = {
 ┗━━━━━━━━━━━━━━━━━❍`);
     }
 
-    const members = adminParts.map(p => digits(p.id) + "@s.whatsapp.net");
+    // FIX: Use REAL p.id (LID safe) for mentions, not digits + @s.whatsapp.net
+    const members = adminParts.map(p => p.id);
     const names = adminParts.map(p => {
       const tag = p.admin === "superadmin" ? "Creator 👑" : "Admin";
       return `@${digits(p.id)} - ${tag}`;
