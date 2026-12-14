@@ -1,10 +1,10 @@
-import fs from 'fs';
-import path from 'path';
+const fs = require("fs");
+const path = require("path");
 
-const DIR = './database';
+const DIR = "./database";
 
 function digits(value) {
-  return String(value || '').split(':')[0].replace(/\D/g, '');
+  return String(value || "").split(":")[0].replace(/\D/g, "");
 }
 
 function getFile(botId) {
@@ -15,8 +15,9 @@ function load(botId) {
   try {
     const file = getFile(botId);
     if (!fs.existsSync(file)) return {};
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {                                                                 return {};
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return {};
   }
 }
 
@@ -25,101 +26,101 @@ function save(botId, data) {
   fs.writeFileSync(getFile(botId), JSON.stringify(data, null, 2));
 }
 
-export default {
-  name: 'antigroupstatus',
-  aliases: ['ags', 'groupstatusguard'],
+module.exports = {
+  name: "antigroupstatus",
+  aliases: ["ags", "groupstatusguard", "antigcstatus"],
+  desc: "Anti group status guard - delete mode",
+  category: "Group",
+  ownerOnly: false, // Group admins can also use it, checked inside
 
-  execute: async (sock, m, args) => {
+  execute: async ({ sock, m, args, from, sender, number, isOwner, config, reply }) => {
     try {
-      if (!m.isGroup) {
-        return sock.sendMessage(m.chat, {
-          text: '❌ ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ɪɴsɪᴅᴇ ɢʀᴏᴜᴘs ᴏɴʟʏ.'
-        }, { quoted: m });
+      // FIX: Our loader sends `from` not `m.chat`, and `number` = bot session number
+      const chat = from;
+      const isGroup = chat.endsWith("@g.us");
+
+      if (!isGroup) {
+        return reply("❌ ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ɪɴsɪᴅᴇ ɢʀᴏᴜᴘs ᴏɴʟʏ.");
       }
 
-      const authorised =
-        m.isSenderAdmin ||
-        m.isOwner ||
-        m.isSubBotOwner ||
-        m.isDevOwner;
+      // FIX: Check if sender is group admin - fetch group metadata
+      let isSenderAdmin = false;
+      try {
+        const metadata = await sock.groupMetadata(chat);
+        const participant = metadata.participants.find(p => digits(p.id) === sender);
+        isSenderAdmin = participant && (participant.admin === "admin" || participant.admin === "superadmin");
+      } catch {}
+
+      const authorised = isSenderAdmin || isOwner || config.mainOwner.includes(sender);
 
       if (!authorised) {
-        return sock.sendMessage(m.chat, {
-          text: '⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴs ᴀɴᴅ ʙᴏᴛ ᴏᴡɴᴇʀs ᴄᴀɴ ᴄᴏɴғɪɢᴜʀᴇ ᴛʜɪs.'
-        }, { quoted: m });
+        return reply("⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴs ᴀɴᴅ ʙᴏᴛ ᴏᴡɴᴇʀs ᴄᴀɴ ᴄᴏɴғɪɢᴜʀᴇ ᴛʜɪs.");
       }
 
-      const botId = digits(m.botNumber);
+      // FIX: botId = session number (owner of this session), not m.botNumber
+      const botId = digits(number);
 
       if (!botId) {
-        return sock.sendMessage(m.chat, {
-          text: '❌ ʙᴏᴛ ɪᴅᴇɴᴛɪᴛʏ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ.'
-        }, { quoted: m });
+        return reply("❌ ʙᴏᴛ ɪᴅᴇɴᴛɪᴛʏ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ.");
       }
 
       const db = load(botId);
-      const action = (args[0] || 'status').toLowerCase();
-      const mode = (args[1] || '').toLowerCase();
+      const action = (args[0] || "status").toLowerCase();
+      const mode = (args[1] || "").toLowerCase();
 
-      if (action === 'on') {
-        if (!mode) {                                                              return sock.sendMessage(m.chat, {
-            text:                                                                     '❌ ᴄʜᴏᴏsᴇ ᴀ ᴍᴏᴅᴇ.\n\n' +
-              '.antigroupstatus on delete\n\n' +                                      'ᴡᴀʀɴ ᴀɴᴅ ᴋɪᴄᴋ ᴀʀᴇ ɴᴏᴛ ʀᴇᴀᴅʏ ʏᴇᴛ.'
-          }, { quoted: m });                                                    }
-                                                                                if (mode !== 'delete') {
-          return sock.sendMessage(m.chat, {
-            text: '❌ ᴏɴʟʏ ᴅᴇʟᴇᴛᴇ ᴍᴏᴅᴇ ɪs ʙᴇɪɴɢ ᴛᴇsᴛᴇᴅ.'
-          }, { quoted: m });
+      if (action === "on") {
+        if (!mode) {
+          return reply(
+            "❌ ᴄʜᴏᴏsᴇ ᴀ ᴍᴏᴅᴇ.\n\n" +
+            ".antigroupstatus on delete\n\n" +
+            "ᴡᴀʀɴ ᴀɴᴅ ᴋɪᴄᴋ ᴀʀᴇ ɴᴏᴛ ʀᴇᴀᴅʏ ʏᴇᴛ."
+          );
         }
 
-        db[m.chat] = {
+        if (mode !== "delete") {
+          return reply("❌ ᴏɴʟʏ ᴅᴇʟᴇᴛᴇ ᴍᴏᴅᴇ ɪs ʙᴇɪɴɢ ᴛᴇsᴛᴇᴅ.");
+        }
+
+        db[chat] = {
           enabled: true,
-          mode: 'delete'
+          mode: "delete"
         };
 
         save(botId, db);
 
-        return sock.sendMessage(m.chat, {
-          text: '🛡️ ᴀɴᴛɪɢʀᴏᴜᴘsᴛᴀᴛᴜs ᴅᴇʟᴇᴛᴇ ᴍᴏᴅᴇ ᴇɴᴀʙʟᴇᴅ.'
-        }, { quoted: m });
+        return reply("🛡️ ᴀɴᴛɪɢʀᴏᴜᴘsᴛᴀᴛᴜs ᴅᴇʟᴇᴛᴇ ᴍᴏᴅᴇ ᴇɴᴀʙʟᴇᴅ.");
       }
 
-      if (action === 'off') {
-        db[m.chat] = {
+      if (action === "off") {
+        db[chat] = {
           enabled: false,
-          mode: db[m.chat]?.mode || 'delete'
+          mode: db[chat]?.mode || "delete"
         };
 
         save(botId, db);
 
-        return sock.sendMessage(m.chat, {
-          text: '❌ ᴀɴᴛɪɢʀᴏᴜᴘsᴛᴀᴛᴜs ᴅɪsᴀʙʟᴇᴅ.'
-        }, { quoted: m });                                                    }
+        return reply("❌ ᴀɴᴛɪɢʀᴏᴜᴘsᴛᴀᴛᴜs ᴅɪsᴀʙʟᴇᴅ.");
+      }
 
-      if (action === 'status') {
-        const setting = db[m.chat] || {};
+      if (action === "status") {
+        const setting = db[chat] || {};
         const enabled = setting.enabled === true;
 
-        return sock.sendMessage(m.chat, {                                         text:
-            '🛡️ ᴀɴᴛɪɢʀᴏᴜᴘsᴛᴀᴛᴜs\n\n' +
-            `sᴛᴀᴛᴜs: ${enabled ? '✅ ᴏɴ' : '❌ ᴏғғ'}\n` +
-            `ᴍᴏᴅᴇ: ${setting.mode || 'ɴᴏᴛ sᴇʟᴇᴄᴛᴇᴅ'}\n\n` +
-            '.antigroupstatus on delete\n' +
-            '.antigroupstatus off\n' +
-            '.antigroupstatus status'
-        }, { quoted: m });
+        return reply(
+          "🛡️ ᴀɴᴛɪɢʀᴏᴜᴘsᴛᴀᴛᴜs\n\n" +
+          `sᴛᴀᴛᴜs: ${enabled ? "✅ ᴏɴ" : "❌ ᴏғғ"}\n` +
+          `ᴍᴏᴅᴇ: ${setting.mode || "ɴᴏᴛ sᴇʟᴇᴄᴛᴇᴅ"}\n\n` +
+          ".antigroupstatus on delete\n" +
+          ".antigroupstatus off\n" +
+          ".antigroupstatus status"
+        );
       }
 
-      return sock.sendMessage(m.chat, {
-        text: '❌ ᴜsᴇ: .antigroupstatus on delete, off, or status'
-      }, { quoted: m });
+      return reply("❌ ᴜsᴇ: .antigroupstatus on delete, off, or status");
 
     } catch (error) {
-      console.error('[ANTIGROUPSTATUS COMMAND]', error);
-
-      return sock.sendMessage(m.chat, {
-        text: '❌ ᴀɴᴛɪɢʀᴏᴜᴘsᴛᴀᴛᴜs ᴄᴏᴍᴍᴀɴᴅ ғᴀɪʟᴇᴅ.'
-      }, { quoted: m });
+      console.error("[ANTIGROUPSTATUS COMMAND]", error);
+      return reply("❌ ᴀɴᴛɪɢʀᴏᴜᴘsᴛᴀᴛᴜs ᴄᴏᴍᴍᴀɴᴅ ғᴀɪʟᴇᴅ.");
     }
   }
 };
