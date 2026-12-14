@@ -1,62 +1,49 @@
-const fs = require("fs");
-const path = require("path");
-
+// ===== setdesc.js =====
 function digits(v) {
   return String(v || "").split(":")[0].replace(/\D/g, "");
 }
 
-async function getAdmins(sock, chat) {
-  try {
-    const metadata = await sock.groupMetadata(chat);
-    const admins = new Set();
-    for (const p of metadata.participants) {
-      if (p.admin === "admin" || p.admin === "superadmin") admins.add(digits(p.id));
-    }
-    return { admins, metadata };
-  } catch { return { admins: new Set(), metadata: null }; }
-}
-
 module.exports = {
   name: "setdesc",
-  aliases: ["setdescription", "setabout", "changedesc"],
+  aliases: ["setdescription"],
   desc: "Change group description",
   category: "Group",
   ownerOnly: false,
 
-  execute: async ({ from, sender, args, number, isOwner, config, reply, sock, m }) => {
-    const chat = from;
-    if (!chat.endsWith("@g.us")) return reply("❌ This command works inside groups only.");
+  execute: async ({ from, sender, args, reply, sock, isOwner, config }) => {
+    if (!from.endsWith("@g.us")) return reply("❌ Groups only.");
+    if (!args.length) return reply("❌ Usage: `.setdesc New Description`");
 
-    // FIX: Admin check - digits on BOTH sides
-    const { admins, metadata } = await getAdmins(sock, chat);
-    const me = digits(sender);
-    const isSenderAdmin = admins.has(me);
+    const newDesc = args.join(" ").trim();
+    if (newDesc.length > 2048) return reply("❌ Description too long. Max 2048 characters.");
 
-    if (!isSenderAdmin && !isOwner && !config.mainOwner.includes(me)) {
-      return reply("⛔ Only group admins and bot owners can use this.");
+    // --- Admin checks ---
+    let metadata;
+    try { metadata = await sock.groupMetadata(from); }
+    catch { return reply("⚠️ Could not load group info. Try again."); }
+
+    const senderDigits = digits(sender);
+    const senderP = metadata.participants.find(x => digits(x.id) === senderDigits);
+    const isSenderAdmin = !!(senderP && (senderP.admin === "admin" || senderP.admin === "superadmin"));
+
+    const botDigits = digits(sock.user?.id);
+    const botP = metadata.participants.find(x => digits(x.id) === botDigits);
+    const isBotAdmin = !!(botP && (botP.admin === "admin" || botP.admin === "superadmin"));
+
+    const isMainOwner = (config?.mainOwner || []).map(digits).includes(senderDigits);
+    if (!isSenderAdmin && !isOwner && !isMainOwner) {
+      return reply("⛔ Only group admins and bot owner can change group description.");
+    }
+    if (!isBotAdmin) {
+      return reply("⚠️ I am not admin, so I cannot change description. Make me admin first.");
     }
 
-    if (!metadata) return reply("❌ Could not load group info. Try again.");
-
-    const botJidDigits = digits(sock.user?.id);
-    const isBotAdmin = admins.has(botJidDigits);
-    if (!isBotAdmin) return reply("❌ Bot must be admin to change group description.");
-
-    if (!args.length) return reply("❌ Usage: `.setdesc New Description`\nExample: `.setdesc Welcome to Blood Poison Group 🔥`");
-
-    const newDesc = args.join(" ");
-
     try {
-      await sock.groupUpdateDescription(chat, newDesc);
-      return reply(`┏━━━━━━━━━━━━━━━━━❍
-┃ ✅ *DESCRIPTION UPDATED*
-┃
-┗━━━━━━━━━━━━━━━━━❍
-┃✧ *${metadata.subject}*
-┃ ╼⟡ New Description: ${newDesc}
-┗━━━━━━━━━━━━━━━━━❍`);
-    } catch {
-      return reply("❌ Failed to change description. Make sure bot is admin.");
+      await sock.groupUpdateDescription(from, newDesc);
+      return reply("✅ Group description updated.");
+    } catch (e) {
+      console.log("[SETDESC ERROR]", e?.message || e);
+      return reply("⚠️ Could not change description. Make sure I am admin and try again.");
     }
   }
 };
