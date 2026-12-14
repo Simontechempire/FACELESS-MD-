@@ -4,6 +4,10 @@ const path = require("path");
 function digits(v) {
   return String(v || "").split(":")[0].replace(/\D/g, "");
 }
+function normList(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map(x => digits(x));
+}
 
 function exemptFile(botId, groupId) {
   return path.join("./database", `inactivetag_exempt_${botId}_${groupId.replace(/[^0-9]/g, "")}.json`);
@@ -21,7 +25,7 @@ function saveExempt(botId, groupId, list) {
   try {
     const dir = path.join("./database");
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(exemptFile(botId, groupId), JSON.stringify([...new Set(list)], null, 2));
+    fs.writeFileSync(exemptFile(botId, groupId), JSON.stringify([...new Set(list.map(digits))], null, 2));
   } catch {}
 }
 
@@ -47,12 +51,13 @@ module.exports = {
     const chat = from;
     if (!chat.endsWith("@g.us")) return reply("❌ This command works inside groups only.");
 
-    // FIX: Admin check - digits on BOTH sides
     const { admins, metadata } = await getAdmins(sock, chat);
     const me = digits(sender);
-    const isSenderAdmin = admins.has(me);
 
-    if (!isSenderAdmin && !isOwner && !config.mainOwner.includes(me)) {
+    // FIX: Owner check - digits vs digits
+    const owners = normList(config?.mainOwner);
+    const isSenderAdmin = admins.has(me);
+    if (!isSenderAdmin && !isOwner && !owners.includes(me)) {
       return reply("⛔ Only group admins and bot owners can use this.");
     }
 
@@ -62,25 +67,33 @@ module.exports = {
 
     // GET TARGETS - mention / reply / number
     let ids = [];
-    const mentioned = m?.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
+    const ctx = m?.message?.extendedTextMessage?.contextInfo || {};
+    const mentioned = ctx.mentionedJid || [];
     for (const jid of mentioned) ids.push(digits(jid));
-    const quoted = m?.message?.extendedTextMessage?.contextInfo?.participant;
-    if (quoted) ids.push(digits(quoted));
+    if (ctx.participant) ids.push(digits(ctx.participant));
     for (const a of args) {
       const d = digits(a);
       if (d.length >= 7) ids.push(d);
     }
-    const targets = [...new Set(ids)];
+    const targets = [...new Set(ids.filter(Boolean))];
 
     if (!targets.length) return reply("❌ Usage: `.add @user`\nReply to user or tag them.");
 
+    // FIX: Only add people actually in group
     let exempt = loadExempt(botId, chat);
     let added = 0;
+    let skipped = [];
+
     for (const t of targets) {
-      if (!exempt.includes(t)) { exempt.push(t); added++; }
+      const inGroup = metadata.participants.find(p => digits(p.id) === t);
+      if (!inGroup) { skipped.push(`${t} - not in group`); continue; }
+      if (exempt.includes(t)) { skipped.push(`${t} - already exempt`); continue; }
+      exempt.push(t); added++;
     }
     saveExempt(botId, chat, exempt);
 
-    return reply(`✅ Added ➕ ${added} user(s) to exempt list.\nThey will NOT be tagged as inactive.\n\nTotal exempt: ${exempt.length}`);
+    let msg = `✅ Added ➕ ${added} user(s) to exempt list.\nThey will NOT be tagged as inactive.\n\nTotal exempt: ${exempt.length}`;
+    if (skipped.length) msg += `\n⚠️ Skipped:\n${skipped.join("\n")}`;
+    return reply(msg);
   }
 };
