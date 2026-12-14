@@ -1,6 +1,10 @@
 function digits(v) {
   return String(v || "").split(":")[0].replace(/\D/g, "");
 }
+function normList(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map(x => digits(x));
+}
 
 async function getAdmins(sock, chat) {
   try {
@@ -40,22 +44,24 @@ module.exports = {
       return reply("❌ This command works inside groups only.");
     }
 
-    // FIX: Admin check - digits on BOTH sides
     const { admins, botAdmin, metadata } = await getAdmins(sock, chat);
     const me = digits(sender);
     const isSenderAdmin = admins.has(me);
 
-    const authorised = isSenderAdmin || isOwner || config.mainOwner.includes(me);
+    // FIX: Owner check - digits vs digits
+    const authorised = isSenderAdmin || isOwner || normList(config?.mainOwner).includes(me);
     if (!authorised) {
       return reply("⛔ Only group admins and bot owners can close the group.");
     }
 
-    // UPGRADE: Bot must be admin to close
     if (!botAdmin) {
       return reply("⚠️ I am not admin in this group. Make me admin first, then use .close");
     }
 
-    // UPGRADE: Timed close - .close 10m, .close 1h, .close 30s
+    // FIX: Get real JID for mention
+    const senderP = metadata?.participants?.find(p => digits(p.id) === me);
+    const senderJid = senderP?.id || (me + "@s.whatsapp.net");
+
     const durationStr = args[0] || "";
     const durationMs = parseDuration(durationStr);
     const reason = args.slice(durationMs ? 1 : 0).join(" ") || "";
@@ -63,7 +69,6 @@ module.exports = {
     try {
       await sock.groupSettingUpdate(chat, "announcement");
 
-      // If timed, schedule auto-open
       if (durationMs > 0) {
         setTimeout(async () => {
           try {
@@ -74,37 +79,17 @@ module.exports = {
           } catch {}
         }, durationMs);
 
-        return reply(`┏━━━━━━━━━━━━━━━━━❍
-┃ 🔒 *GROUP CLOSED*
-┃
-┗━━━━━━━━━━━━━━━━━❍
-┃✧ *${metadata?.subject || "Group"}*
-┃ ╼⟡  🧸 Group closed temporarily
-┗━━━━━━━━━━━━━━━━━❍
-┃ ╼⟡ Duration: ${durationStr}
-┃ ├╼⟡ Auto-open: After ${durationStr}
-┃ ├╼⟡ Reason: ${reason || "No reason"}
-┃ ├╼⟡ Closed by: @${me}
-┃ ├╼⟡ Only admins can send messages now
-┗━━━━━━━━━━━━━━━━━❍
-┃ ╼⟡ Use .open to open early
-┗━━━━━━━━━━━━━━━━━❍`);
+        // FIX: Use sendMessage with mentions, not reply()
+        return await sock.sendMessage(chat, {
+          text: `┏━━━━━━━━━━━━━━━━━❍\n┃ 🔒 *GROUP CLOSED*\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ *${metadata?.subject || "Group"}*\n┃ ╼⟡  🧸 Group closed temporarily\n┗━━━━━━━━━━━━━━━━━❍\n┃ ╼⟡ Duration: ${durationStr}\n┃ ├╼⟡ Auto-open: After ${durationStr}\n┃ ├╼⟡ Reason: ${reason || "No reason"}\n┃ ├╼⟡ Closed by: @${me}\n┃ ├╼⟡ Only admins can send messages now\n┗━━━━━━━━━━━━━━━━━❍\n┃ ╼⟡ Use .open to open early\n┗━━━━━━━━━━━━━━━━━❍`,
+          mentions: [senderJid]
+        });
       }
 
-      return reply(`┏━━━━━━━━━━━━━━━━━❍
-┃ 🔒 *GROUP CLOSED*
-┃
-┗━━━━━━━━━━━━━━━━━❍
-┃✧ *${metadata?.subject || "Group"}*
-┃ ╼⟡  🧸 Group closed
-┗━━━━━━━━━━━━━━━━━❍
-┃ ╼⟡ Status: 🔒 CLOSED
-┃ ├╼⟡ Only admins can send messages now
-┃ ├╼⟡ Closed by: @${me}
-┃ ├╼⟡ Reason: ${reason || "No reason"}
-┗━━━━━━━━━━━━━━━━━❍
-┃ ╼⟡ Use .open to open it again
-┗━━━━━━━━━━━━━━━━━❍`);
+      return await sock.sendMessage(chat, {
+        text: `┏━━━━━━━━━━━━━━━━━❍\n┃ 🔒 *GROUP CLOSED*\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ *${metadata?.subject || "Group"}*\n┃ ╼⟡  🧸 Group closed\n┗━━━━━━━━━━━━━━━━━❍\n┃ ╼⟡ Status: 🔒 CLOSED\n┃ ├╼⟡ Only admins can send messages now\n┃ ├╼⟡ Closed by: @${me}\n┃ ├╼⟡ Reason: ${reason || "No reason"}\n┗━━━━━━━━━━━━━━━━━❍\n┃ ╼⟡ Use .open to open it again\n┗━━━━━━━━━━━━━━━━━❍`,
+        mentions: [senderJid]
+      });
     } catch (e) {
       console.log("[CLOSE ERROR]", e.message);
       return reply("⚠️ Could not close group. Make me admin first.");
