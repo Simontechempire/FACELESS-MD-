@@ -2,38 +2,86 @@ function digits(v) {
   return String(v || "").split(":")[0].replace(/\D/g, "");
 }
 
+async function getAdmins(sock, chat) {
+  try {
+    const metadata = await sock.groupMetadata(chat);
+    const admins = new Set();
+    let botAdmin = false;
+    const botId = digits(sock.user?.id);
+    for (const p of metadata.participants) {
+      const id = digits(p.id);
+      if (p.admin === "admin" || p.admin === "superadmin") admins.add(id);
+      if (id === botId && (p.admin === "admin" || p.admin === "superadmin")) botAdmin = true;
+    }
+    return { admins, botAdmin, metadata };
+  } catch { return { admins: new Set(), botAdmin: false, metadata: null }; }
+}
+
 module.exports = {
   name: "unlock",
-  aliases: ["unlockgroup", "groupunlock", "unlockinfo"],
+  aliases: ["unlockgroup", "groupunlock", "unlockinfo", "unlockgc"],
   desc: "Unlock group info - everyone can change group name/photo/desc",
   category: "Group",
   ownerOnly: false,
 
-  execute: async ({ from, sender, isOwner, config, reply, sock }) => {
+  execute: async ({ from, sender, args, isOwner, config, reply, sock }) => {
     const chat = from;
     if (!chat.endsWith("@g.us")) {
       return reply("❌ This command works inside groups only.");
     }
 
-    let isSenderAdmin = false;
-    try {
-      const metadata = await sock.groupMetadata(chat);
-      const p = metadata.participants.find(x => digits(x.id) === sender);
-      isSenderAdmin = !!(p && (p.admin === "admin" || p.admin === "superadmin"));
-    } catch {}
+    // FIX: Admin check - digits on BOTH sides
+    const { admins, botAdmin, metadata } = await getAdmins(sock, chat);
+    const me = digits(sender);
+    const isSenderAdmin = admins.has(me);
 
-    const authorised = isSenderAdmin || isOwner || config.mainOwner.includes(sender);
+    const authorised = isSenderAdmin || isOwner || config.mainOwner.includes(me);
     if (!authorised) {
       return reply("⛔ Only group admins and bot owners can unlock the group.");
     }
 
+    // UPGRADE: Bot admin check before trying
+    if (!botAdmin) {
+      return reply("⚠️ I am not admin in this group. Make me admin first, then use .unlock");
+    }
+
+    // UPGRADE: .unlock status - check current state without changing
+    if ((args[0] || "").toLowerCase() === "status") {
+      const isLocked = metadata?.restrict === true;
+      return reply(`┏━━━━━━━━━━━━━━━━━❍
+┃ 🔓 *GROUP INFO STATUS*
+┃
+┗━━━━━━━━━━━━━━━━━❍
+┃✧ *${metadata?.subject || "Group"}*
+┃ ╼⟡  🧸 Group info setting
+┗━━━━━━━━━━━━━━━━━❍
+┃ ╼⟡ Info Edit: ${isLocked ? "🔒 LOCKED - Only admins" : "🔓 UNLOCKED - Everyone"}
+┃ ├╼⟡ Bot Admin: YES ✅
+┃ ├╼⟡ You Admin: ${isSenderAdmin ? "YES ✅" : "NO ❌"}
+┗━━━━━━━━━━━━━━━━━❍
+┃ ╼⟡ .lock = Only admins can edit
+┃ ├╼⟡ .unlock = Everyone can edit
+┗━━━━━━━━━━━━━━━━━❍`);
+    }
+
     try {
-      // REAL WhatsApp unlock - everyone can edit group info
       await sock.groupSettingUpdate(chat, "unlocked");
-      return reply("🔓 Group info unlocked.\n\nStatus: 🔓 UNLOCKED\nEveryone can change group name, photo and description now.\n\nUse .lock to lock it again.");
+      return reply(`┏━━━━━━━━━━━━━━━━━❍
+┃ 🔓 *GROUP INFO UNLOCKED*
+┃
+┗━━━━━━━━━━━━━━━━━❍
+┃✧ *${metadata?.subject || "Group"}*
+┃ ╼⟡  🧸 Group info unlocked
+┗━━━━━━━━━━━━━━━━━❍
+┃ ╼⟡ Status: 🔓 UNLOCKED
+┃ ├╼⟡ Everyone can change group name, photo and description now
+┃ ├╼⟡ Unlocked by: @${me}
+┗━━━━━━━━━━━━━━━━━❍
+┃ ╼⟡ Use .lock to lock it again
+┗━━━━━━━━━━━━━━━━━❍`);
     } catch (e) {
       console.log("[UNLOCK ERROR]", e.message);
-      return reply("⚠️ Could not unlock group. bot is not admin.");
+      return reply("⚠️ Could not unlock group. Make me admin first.");
     }
   }
 };
