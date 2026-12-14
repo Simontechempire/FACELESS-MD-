@@ -53,8 +53,14 @@ module.exports = {
         if (hasOwnImage || hasOwnVideo) {
           target = m;
         } else if (qMsg) {
+          // FIX: Full key - fromMe + participant needed for download
           target = {
-            key: { remoteJid: from, id: ctx.stanzaId, participant: ctx.participant },
+            key: {
+              remoteJid: from,
+              id: ctx.stanzaId,
+              participant: ctx.participant,
+              fromMe: ctx.participant === sock.user?.id
+            },
             message: qMsg
           };
         }
@@ -75,18 +81,19 @@ module.exports = {
         getUrlInfo: async () => undefined
       };
 
-      let innerMessage;
+      let inner;
       if (isImage) {
-        innerMessage = await generateWAMessageContent({ image: buffer, caption: text }, contentOptions);
+        inner = await generateWAMessageContent({ image: buffer, caption: text }, contentOptions);
       } else if (isVideo) {
-        innerMessage = await generateWAMessageContent({ video: buffer, caption: text, mimetype: 'video/mp4' }, contentOptions);
+        inner = await generateWAMessageContent({ video: buffer, caption: text, mimetype: 'video/mp4' }, contentOptions);
       } else {
-        innerMessage = await generateWAMessageContent({ text }, contentOptions);
+        // FIX: Text status must be { conversation } not { text }
+        inner = await generateWAMessageContent({ conversation: text }, contentOptions);
       }
 
-      // SAME AS YOUR GLOBALSTATUS - BUT ONLY THIS GROUP
+      // FIX: Use inner.message, not inner itself
       const outer = generateWAMessageFromContent(from, {
-        groupStatusMessageV2: { message: innerMessage }
+        groupStatusMessageV2: { message: inner.message }
       }, { userJid: sock.user?.id });
 
       await sock.relayMessage(from, outer.message, {
