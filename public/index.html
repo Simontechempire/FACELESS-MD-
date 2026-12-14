@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FACELESS X MD - Pairing</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:Arial,sans-serif}
+body{background:#0a0a0a;color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.card{background:#111;border:1px solid #222;border-radius:16px;padding:28px;width:100%;max-width:420px;text-align:center}
+.logo{font-size:42px;margin-bottom:8px}
+h1{font-size:24px;margin-bottom:4px}
+p{color:#888;font-size:13px;margin-bottom:20px}
+input{width:100%;padding:14px;border-radius:10px;border:1px solid #333;background:#1a1a1a;color:#fff;font-size:16px;outline:none;margin-bottom:12px}
+button{width:100%;padding:14px;border:none;border-radius:10px;background:#25D366;color:#000;font-weight:700;font-size:16px;cursor:pointer}
+button:disabled{opacity:.6}
+.code{margin-top:20px;background:#1a1a1a;border:1px dashed #25D366;border-radius:12px;padding:16px;display:none}
+.code b{font-size:32px;letter-spacing:4px;color:#25D366}
+.steps{margin-top:20px;text-align:left;font-size:13px;color:#aaa;line-height:1.8}
+.steps b{color:#fff}
+.status{margin-top:12px;font-size:13px;color:#25D366}
+.error{margin-top:12px;font-size:13px;color:#ff5555}
+</style>
+</head>
+<body>
+<div class="card">
+<div class="logo">🤖</div>
+<h1>FACELESS X MD</h1>
+<p>Multi Session Bot • Pairing Code Only</p>
+<input id="number" type="tel" placeholder="234807156915 - with country code" />
+<button id="btn" onclick="getCode()">GET PAIRING CODE</button>
+<div id="msg"></div>
+<div class="code" id="codeBox">
+<div style="font-size:12px;color:#888">YOUR PAIRING CODE</div>
+<b id="codeText"></b>
+<div style="font-size:12px;color:#888;margin-top:6px">Enter this in WhatsApp within 60 sec</div>
+</div>
+<div class="steps">
+<b>How to link:</b><br>
+1. Open WhatsApp on your phone<br>
+2. Settings → Linked Devices → Link a Device<br>
+3. Tap <b>Link with phone number instead</b><br>
+4. Enter the 8-digit code above<br>
+5. Your bot goes ONLINE — you become owner of YOUR session
+</div>
+</div>
+<script>
+async function getCode(){
+  const number = document.getElementById('number').value.trim();
+  const btn = document.getElementById('btn');
+  const msg = document.getElementById('msg');
+  const codeBox = document.getElementById('codeBox');
+  if(!number || number.length < 10){ msg.innerHTML='<div class="error">Enter number with country code</div>'; return; }
+  btn.disabled = true; btn.innerText = 'PLEASE WAIT...';
+  msg.innerHTML = '<div class="status">Generating code...</div>';
+  try{
+    const res = await fetch('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({number})});
+    const data = await res.json();
+    if(data.success && data.pairingCode){
+      codeBox.style.display='block';
+      document.getElementById('codeText').innerText = data.pairingCode;
+      msg.innerHTML='<div class="status">Code ready! Check status below.</div>';
+      // Auto-check status every 5s
+      const check = setInterval(async()=>{
+        const s = await fetch('/api/status/'+number).then(r=>r.json());
+        if(s.session && s.session.status==='online'){ msg.innerHTML='<div class="status">✅ CONNECTED! Your bot is ONLINE.</div>'; clearInterval(check); }
+      },5000);
+    } else if(data.paired || data.status==='online'){
+      msg.innerHTML='<div class="status">✅ Already ONLINE!</div>';
+    } else {
+      msg.innerHTML='<div class="error">'+(data.error||'Try again in 5 seconds')+'</div>';
+    }
+  }catch(e){ msg.innerHTML='<div class="error">Server error, try again</div>'; }
+  btn.disabled=false; btn.innerText='GET PAIRING CODE';
+}
+</script>
+</body>
+</html>
