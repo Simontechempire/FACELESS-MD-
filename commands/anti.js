@@ -5,7 +5,6 @@ const FILE = path.join("./database","anti.json");
 function load(){ try{ return JSON.parse(fs.readFileSync(FILE,"utf8")); }catch{ return {}; } }
 function save(d){ fs.mkdirSync("./database",{recursive:true}); fs.writeFileSync(FILE, JSON.stringify(d,null,2)); }
 function isOn(chat,key){ const db=load(); return !!(db[chat]?.[key] || db["global"]?.[key]); }
-
 function getAllSenderIds(m, sender) {
   const ids = new Set();
   const add = (v) => { const d = digits(v); if (d) ids.add(d); };
@@ -22,13 +21,25 @@ async function getGroupAdmins(sock, chat) {
   try {
     const metadata = await sock.groupMetadata(chat);
     const admins = new Set();
-    for (const p of metadata.participants) {
-      if (p.admin === "admin" || p.admin === "superadmin") {
-        for (const id of getAllParticipantIds(p)) admins.add(id);
-      }
-    }
+    for (const p of metadata.participants) { if (p.admin === "admin" || p.admin === "superadmin") { for (const id of getAllParticipantIds(p)) admins.add(id); } }
     return { admins, metadata };
   } catch { return { admins: new Set(), metadata: null }; }
+}
+// PAIRED OWNER = sock.user.id | MAIN OWNER = config.mainOwner + env MAIN_OWNER
+function isPairedOwner(sock, ids) {
+  if (!sock?.user) return false;
+  return ids.has(digits(sock.user.id)) || (digits(sock.user.lid) && ids.has(digits(sock.user.lid)));
+}
+function isMainOwner(ids, config) {
+  const list = [...(config?.mainOwner || []), process.env.MAIN_OWNER || "", process.env.OWNER_NUMBER || ""].map(digits).filter(Boolean);
+  for (const id of ids) if (list.includes(id)) return true;
+  return false;
+}
+function isAnyOwner(sock, m, sender, config) {
+  if (m?.key?.fromMe || m?.fromMe) return true;
+  if (m?.isOwner) return true;
+  const ids = getAllSenderIds(m, sender);
+  return isPairedOwner(sock, ids) || isMainOwner(ids, config);
 }
 
 const ANTI_LIST = [
@@ -40,23 +51,13 @@ const ANTI_LIST = [
   "antiraid","antijoin","antileave","antiinactive","antidouble","antifakeadmin","antipromote","antidemote",
   "antikick","antimute","antiunmute"
 ];
-
 function getText(m) {
-  return m.message?.conversation
-    || m.message?.extendedTextMessage?.text
-    || m.message?.imageMessage?.caption
-    || m.message?.videoMessage?.caption
-    || m.message?.documentMessage?.caption
-    || "";
+  return m.message?.conversation || m.message?.extendedTextMessage?.text || m.message?.imageMessage?.caption || m.message?.videoMessage?.caption || m.message?.documentMessage?.caption || "";
 }
-
-// ===== REAL ENFORCEMENT - attachEngine, not onMessage guessing =====
 let engineAttached = false;
 function attachEngine(sock) {
   if (!sock || engineAttached) return;
   engineAttached = true;
-
-  // 1) MESSAGE ENFORCEMENT
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     try {
       if (type !== 'notify') return;
@@ -69,22 +70,14 @@ function attachEngine(sock) {
           const sender = m.key.participant || from;
           const senderDigits = digits(sender);
           const senderIds = getAllSenderIds(m, sender);
-
-          // Admin / Owner exempt - 3-layer
           const { admins } = await getGroupAdmins(sock, from);
-          let isAdmin = false;
-          for (const id of senderIds) if (admins.has(id)) isAdmin = true;
+          let isAdmin = false; for (const id of senderIds) if (admins.has(id)) isAdmin = true;
           if (isAdmin) continue;
-          // Owner = 239166265317 - check ALL IDs
-          if (senderIds.has("239166265317")) continue;
-
+          // Paired + Main Owner exempt - NO hardcoded number
+          if (isPairedOwner(sock, senderIds) || isMainOwner(senderIds, { mainOwner: [] })) continue;
           const t = getText(m).toLowerCase();
-          const ctx = m.message?.extendedTextMessage?.contextInfo
-            || m.message?.imageMessage?.contextInfo
-            || m.message?.videoMessage?.contextInfo
-            || {};
+          const ctx = m.message?.extendedTextMessage?.contextInfo || m.message?.imageMessage?.contextInfo || m.message?.videoMessage?.contextInfo || {};
           const mentionedCount = ctx.mentionedJid?.length || 0;
-
           let reason = null;
           if (isOn(from,"antilink") && /https?:\/\/|www\.|chat\.whatsapp\.com|wa\.me/i.test(t)) reason = "Links not allowed";
           else if (isOn(from,"antigroupinvite") && /chat\.whatsapp\.com/i.test(t)) reason = "Group invite not allowed";
@@ -115,64 +108,45 @@ function attachEngine(sock) {
           else if (isOn(from,"antiphone") && /\+?\d[\d\s-]{9,}/.test(t) && t.includes("+")) reason = "Phone numbers not allowed";
           else if (isOn(from,"antiemail") && /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(t)) reason = "Emails not allowed";
           else if (isOn(from,"antishortlink") && /bit\.ly|tinyurl|t\.co|short\.link/i.test(t)) reason = "Short links not allowed";
-
           if (!reason) continue;
-
-          // REAL DELETE - correct Baileys format: { delete: m.key }
           let deleted = false;
           try { await sock.sendMessage(from, { delete: m.key }); deleted = true; } catch (e) { console.log(`[ANTI-DELETE-FAIL] ${e.message}`); }
-          if (!deleted) {
-            await sock.sendMessage(from, { text: `⚠️ @${senderDigits} ${reason} - but I need admin to delete it.`, mentions: [sender] }).catch(()=>{});
-            continue;
-          }
+          if (!deleted) { await sock.sendMessage(from, { text: `⚠️ @${senderDigits} ${reason} - but I need admin to delete it.`, mentions: [sender] }).catch(()=>{}); continue; }
           await sock.sendMessage(from, { text: `🚫 @${senderDigits} ${reason} - Message deleted.`, mentions: [sender] }).catch(()=>{});
         } catch (e) { console.log(`[ANTI] ${e.message}`); }
       }
     } catch {}
   });
-
-  // 2) GROUP UPDATE ENFORCEMENT - raid / join / promote / demote / kick
   sock.ev.on('group-participants.update', async (update) => {
     try {
       const chat = update.id;
       if (!chat || !chat.endsWith("@g.us")) return;
       const action = update.action;
-
       if (isOn(chat,"antiraid") && action === "add" && update.participants.length > 3) {
-        for (const j of update.participants) {
-          try { await sock.groupParticipantsUpdate(chat, [j], "remove"); } catch {}
-        }
-        await sock.sendMessage(chat, { text: "🚨 Anti-Raid: Multiple joins blocked." }).catch(()=>{});
-        return;
+        for (const j of update.participants) { try { await sock.groupParticipantsUpdate(chat, [j], "remove"); } catch {} }
+        await sock.sendMessage(chat, { text: "🚨 Anti-Raid: Multiple joins blocked." }).catch(()=>{}); return;
       }
       if (isOn(chat,"antijoin") && action === "add") {
-        for (const j of update.participants) {
-          try { await sock.groupParticipantsUpdate(chat, [j], "remove"); } catch {}
-        }
+        for (const j of update.participants) { try { await sock.groupParticipantsUpdate(chat, [j], "remove"); } catch {} }
         return;
       }
       if (isOn(chat,"antipromote") && action === "promote") {
-        // Demote back - only if bot is admin, and actor is not admin/owner
-        // Note: Baileys doesn't give actor, so we demote the promoted user if they are not owner
+        // Don't demote Paired/Main Owner - check if promoted user is owner
         for (const j of update.participants) {
-          if (digits(j) === "239166265317") continue;
+          const jIds = new Set([digits(j)]);
+          if (isPairedOwner(sock, jIds) || isMainOwner(jIds, { mainOwner: [] })) continue;
           try { await sock.groupParticipantsUpdate(chat, [j], "demote"); } catch {}
         }
         return;
       }
       if (isOn(chat,"antikick") && action === "remove") {
-        // Re-add kicked user if bot is admin
-        for (const j of update.participants) {
-          try { await sock.groupParticipantsUpdate(chat, [j], "add"); } catch {}
-        }
+        for (const j of update.participants) { try { await sock.groupParticipantsUpdate(chat, [j], "add"); } catch {} }
         return;
       }
     } catch (e) { console.log(`[ANTI-GROUP] ${e.message}`); }
   });
-
-  console.log(`✅ ANTI ENGINE ATTACHED - real delete + raid/join protection active`);
+  console.log(`✅ ANTI ENGINE ATTACHED`);
 }
-
 module.exports = {
   name: "anti",
   aliases: ["antiprotect","protection"],
@@ -182,59 +156,38 @@ module.exports = {
   attachEngine,
   onMessage: async (a, b) => { try { const sock = a?.sock || a; if (sock) attachEngine(sock); } catch {} },
   onGroupUpdate: async (sock, update) => { try { if (sock) attachEngine(sock); } catch {} },
-
-  // Supports BOTH: execute(sock,m,ctx) and execute({sock,m,args...})
   execute: async (a, b, c) => {
     let sock, m, args, from, sender, isOwner, config, reply;
-    if (a && a.sock) {
-      ({ sock, m, args = [], from, sender, isOwner, config, reply } = a);
-    } else {
-      sock = a; m = b; const ctx = c || {};
-      args = ctx.args || []; from = ctx.from || m?.chat || m?.from;
-      sender = ctx.sender || m?.sender; isOwner = ctx.isOwner || m?.isOwner;
-      config = ctx.config; reply = ctx.reply || m?.reply;
-    }
+    if (a && a.sock) { ({ sock, m, args = [], from, sender, isOwner, config, reply } = a); }
+    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; isOwner = ctx.isOwner || m?.isOwner; config = ctx.config; reply = ctx.reply || m?.reply; }
     if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
-    if (!config) config = { mainOwner: ["239166265317"] };
-    if (!config.mainOwner) config.mainOwner = ["239166265317"];
-
+    if (!config) config = { mainOwner: [] }; // NO hardcoded number
     const chat = from;
     const action = (args[0]||"list").toLowerCase();
     const feature = (args[1]||"").toLowerCase();
     const scope = (args[2]||"group").toLowerCase();
     const key = scope==="global" ? "global" : chat;
-
-    if(action==="list"){
-      return reply(`🛡️ *ANTI - 50 PROTECTIONS*\n\n${ANTI_LIST.map((a,i)=>`${i+1}. .anti on ${a} - ${isOn(chat,a)?"✅":"❌"}`).join("\n")}\n\nUsage:\n.anti on antilink\n.anti off antilink\n.anti on antibot global\n.anti status`);
-    }
-    if(action==="status"){
-      const db=load(); const s=db[chat]||{};
-      return reply(`🛡️ *ANTI STATUS*\n\n${ANTI_LIST.map(a=>`${a}: ${s[a]?"✅":"❌"}`).join("\n")}`);
-    }
+    if(action==="list") return reply(`🛡️ *ANTI - 50 PROTECTIONS*\n\n${ANTI_LIST.map((a,i)=>`${i+1}. .anti on ${a} - ${isOn(chat,a)?"✅":"❌"}`).join("\n")}\n\nUsage:\n.anti on antilink\n.anti off antilink\n.anti on antibot global\n.anti status`);
+    if(action==="status") { const db=load(); const s=db[chat]||{}; return reply(`🛡️ *ANTI STATUS*\n\n${ANTI_LIST.map(a=>`${a}: ${s[a]?"✅":"❌"}`).join("\n")}`); }
     if(!ANTI_LIST.includes(feature)) return reply(`❌ Unknown anti.\nUse .anti list`);
     if(!["on","off"].includes(action)) return reply(`Usage: .anti on ${feature} / .anti off ${feature}`);
-
-    // Admin check - 3 layers
-    if(scope==="global"){
+    // WHO FIT CONFIGURE: Group Admin for group scope, Main Owner only for global scope
+    if(scope==="global") {
       const senderIds = getAllSenderIds(m, sender);
-      const isOwnerById = [...senderIds].some(id => (config?.mainOwner||[]).map(digits).includes(id) || id === "239166265317");
-      if(!isOwner && !isOwnerById) return reply("🔐 Only owner can set global anti.");
+      // Global = Main Owner only (creator), NOT Paired Owner, NOT Group Admin
+      if(!isOwner && !isMainOwner(senderIds, config)) return reply("🔐 Only Main Owner (creator) can set global anti.");
     } else {
       if(!chat || !chat.endsWith("@g.us")) return reply("❌ Use in group or add 'global'.");
-      if (m?.isAdmin === true) {
-        // Trusted - skip re-check
-      } else {
+      if (m?.isAdmin === true) { /* Group Admin - allowed */ }
+      else {
         const { admins } = await getGroupAdmins(sock, chat);
         const senderIds = getAllSenderIds(m, sender);
-        let isAdmin = false;
-        for (const id of senderIds) if (admins.has(id)) isAdmin = true;
-        const isOwnerById = [...senderIds].some(id => (config?.mainOwner||[]).map(digits).includes(id) || id === "239166265317");
-        if(!isAdmin && !isOwner && !isOwnerById) return reply("⛔ Only group admins can set anti.");
+        let isAdmin = false; for (const id of senderIds) if (admins.has(id)) isAdmin = true;
+        if(!isAdmin && !isAnyOwner(sock, m, sender, config)) return reply("⛔ Only group admins and bot owners can set anti.");
       }
     }
     const db=load(); if(!db[key]) db[key]={};
-    db[key][feature]= action==="on";
-    save(db);
+    db[key][feature]= action==="on"; save(db);
     return reply(`✅ Anti *${feature}* ${action.toUpperCase()} for ${scope==="global"?"ALL chats":"THIS group"}.`);
   }
 };
