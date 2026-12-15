@@ -2,23 +2,17 @@ const fs = require("fs");
 const path = require("path");
 
 const DIR = "./database";
+let DEBUG = false;
 
-function digits(value) {
-  return String(value || "").split(":")[0].replace(/\D/g, "");
-}
-
-function getFile(botId) {
-  return path.join(DIR, `antigroupstatus_${digits(botId)}.json`);
-}
-
+function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
+function getFile(botId) { return path.join(DIR, `antigroupstatus_${digits(botId)}.json`); }
 function load(botId) {
   try {
-    const file = getFile(botId);
-    if (!fs.existsSync(file)) return {};
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    const f = getFile(botId);
+    if (!fs.existsSync(f)) return {};
+    return JSON.parse(fs.readFileSync(f, "utf8"));
   } catch { return {}; }
 }
-
 function save(botId, data) {
   fs.mkdirSync(DIR, { recursive: true });
   fs.writeFileSync(getFile(botId), JSON.stringify(data, null, 2));
@@ -32,55 +26,136 @@ async function isAdmin(sock, groupJid, senderJid) {
   } catch { return false; }
 }
 
-// ✅ THIS IS THE DELETE ENGINE - loads on every message via sessionManager
-function isStatusMention(m) {
-  if (!m || !m.message) return false;
-  const msg = m.message;
-  // WhatsApp sends status-mention as these types
-  if (msg.groupStatusMentionMessage) return true;
-  if (msg.statusMentionMessage) return true;
-  if (msg.groupMentionedMessage) return true;
-  // Fallback: protocol / view-once wrapper
-  if (msg.viewOnceMessageV2?.message?.groupStatusMentionMessage) return true;
-  if (msg.viewOnceMessage?.message?.groupStatusMentionMessage) return true;
-  if (msg.ephemeralMessage?.message?.groupStatusMentionMessage) return true;
-  return false;
+// ✅ Unwrap ALL wrappers Baileys uses - ephemeral / viewOnce / edited / album
+function unwrap(msg) {
+  if (!msg || typeof msg !== "object") return null;
+  let cur = msg, depth = 0;
+  while (cur && depth < 6) {
+    if (cur.ephemeralMessage?.message) { cur = cur.ephemeralMessage.message; depth++; continue; }
+    if (cur.viewOnceMessage?.message) { cur = cur.viewOnceMessage.message; depth++; continue; }
+    if (cur.viewOnceMessageV2?.message) { cur = cur.viewOnceMessageV2.message; depth++; continue; }
+    if (cur.editedMessage?.message) { cur = cur.editedMessage.message; depth++; continue; }
+    if (cur.documentWithCaptionMessage?.message) { cur = cur.documentWithCaptionMessage.message; depth++; continue; }
+    break;
+  }
+  return cur;
+}
+
+// ✅ REAL Baileys format - from docs
+// groupStatusMentionMessage = { groupJid, statusMessageId, statusMessage? }
+// groupStatusMessageV2 = status posted INSIDE group, statusKind = 'group'
+function parseStatus(m) {
+  if (!m) return null;
+  const inner = unwrap(m.message || {});
+  if (!inner) return null;
+
+  // 1️⃣ Group mentioned in a normal Status -> notice IN group chat
+  if (inner.groupStatusMentionMessage) {
+    const g = inner.groupStatusMentionMessage;
+    const target = g.groupJid || g.groupjid || m.key?.remoteJid;
+    return { kind: "mention", target, deleteOpts: {} };
+  }
+
+  // 2️⃣ Group Status posted INSIDE group -> needs groupStatus:true to delete
+  if (inner.groupStatusMessageV2 || inner.groupStatusMessage || m.statusKind === "group") {
+    const target = m.key?.remoteJid;
+    if (target && String(target).endsWith("@g.us")) {
+      return { kind: "groupStatus", target, deleteOpts: { groupStatus: true } };
+    }
+  }
+
+  // 3️⃣ Private status mention - ignore for groups, but log in debug
+  if (inner.statusMentionMessage) {
+    return { kind: "privateMention", target: null, deleteOpts: {} };
+  }
+
+  return null;
+}
+
+function getBotIds(sock, extra) {
+  const ids = new Set();
+  const add = (v) => { const d = digits(v); if (d) ids.add(d); };
+  add(sock?.sessionBotId); add(sock?.user?.id); add(sock?.user?.lid);
+  add(extra?.botId); add(extra?.number); add(extra?.config?.botId);
+  return [...ids];
+}
+
+function isEnabledFor(sock, targetGroup, extra) {
+  for (const id of getBotIds(sock, extra)) {
+    const db = load(id);
+    const s = db[targetGroup];
+    if (s?.enabled && s.mode === "delete") return { enabled: true, botId: id };
+  }
+  return { enabled: false };
+}
+
+async function tryDelete(sock, m, parsed, extra) {
+  const target = parsed.target;
+  if (!target || !String(target).endsWith("@g.us")) return;
+  if (m.key?.fromMe) return;
+
+  const { enabled } = isEnabledFor(sock, target, extra);
+  if (!enabled) {
+    if (DEBUG) console.log(`[AGS] ${parsed.kind} in ${target} but OFF - skipping`);
+    return;
+  }
+
+  console.log(`[AGS] ${parsed.kind} detected in ${target} from ${m.key?.participant || m.key?.remoteJid} - deleting`);
+  try {
+    // ✅ Real delete: same key that arrived in the group, same group JID
+    await sock.sendMessage(target, { delete: m.key }, parsed.deleteOpts);
+    console.log(`[AGS] Deleted ✅ ${parsed.kind} in ${target}`);
+  } catch (e) {
+    // Retry without groupStatus flag, then with it - WhatsApp is picky
+    try {
+      const retryOpts = parsed.deleteOpts.groupStatus ? {} : { groupStatus: true };
+      await sock.sendMessage(target, { delete: m.key }, retryOpts);
+      console.log(`[AGS] Deleted on retry ✅`);
+    } catch (e2) {
+      console.log(`[AGS] DELETE FAIL in ${target}:`, e2.message, "| first:", e.message);
+    }
+  }
+}
+
+// ✅ SELF-ATTACH - sees messages BEFORE sessionManager filters status@broadcast
+function attach(sock) {
+  if (!sock || sock._agsAttached) return;
+  sock._agsAttached = true;
+  sock.ev.on("messages.upsert", async ({ messages }) => {
+    try {
+      for (const m of messages || []) {
+        if (!m) continue;
+        if (DEBUG) {
+          const inner = unwrap(m.message || {});
+          console.log(`[AGS DEBUG] from=${m.key?.remoteJid} participant=${m.key?.participant} statusKind=${m.statusKind} types=${inner ? Object.keys(inner).join(",") : "none"} stub=${m.messageStubType}`);
+        }
+        const parsed = parseStatus(m);
+        if (!parsed) continue;
+        if (parsed.kind === "privateMention") continue;
+        await tryDelete(sock, m, parsed, {});
+      }
+    } catch (e) { console.log("[AGS EV]", e.message); }
+  });
+  console.log("[AGS] Listener attached ✅");
 }
 
 module.exports = {
   name: "antigroupstatus",
   aliases: ["ags", "groupstatusguard"],
-  description: "Delete status mentions in group",
+  description: "Delete group status mentions + group statuses",
+  attachEngine: attach,
 
-  attachEngine: () => {},
-
-  // ✅ LOADS HERE - called for EVERY message by sessionManager
-  onMessage: async ({ sock, m, from, sender, number, botId, config }) => {
+  onMessage: async ({ sock, m, from }) => {
     try {
-      if (!from || !String(from).endsWith("@g.us")) return;
-      if (!isStatusMention(m)) return;
-
-      const myBotId = digits(botId || number || config?.botId || sock?.sessionBotId);
-      if (!myBotId) return;
-
-      const db = load(myBotId);
-      const setting = db[from];
-      if (!setting?.enabled) return;
-      if (setting.mode !== "delete") return;
-
-      // Don't delete own / bot messages
-      if (m.key?.fromMe) return;
-
-      // Delete the status-mention message
-      await sock.sendMessage(from, { delete: m.key });
-      console.log(`[ANTIGROUPSTATUS] Deleted status mention in ${from} from ${sender}`);
-    } catch (e) {
-      console.log("[ANTIGROUPSTATUS DELETE]", e.message);
-    }
+      attach(sock);
+      const parsed = parseStatus(m);
+      if (parsed && parsed.kind !== "privateMention") await tryDelete(sock, m, parsed, {});
+    } catch {}
   },
 
   execute: async ({ sock, m, from, sender, senderJid, args, number, botId, isOwner, isSessionOwner, config, reply }) => {
     try {
+      attach(sock);
       const chat = from || m.key?.remoteJid;
       const isGroup = String(chat || "").endsWith("@g.us");
       if (!isGroup) return reply("❌ ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ɪɴsɪᴅᴇ ɢʀᴏᴜᴘs ᴏɴʟʏ.");
@@ -89,15 +164,19 @@ module.exports = {
       if (!myBotId) return reply("❌ ʙᴏᴛ ɪᴅᴇɴᴛɪᴛʏ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ.");
 
       const admin = await isAdmin(sock, chat, senderJid || sender);
-      const authorised = admin || isOwner || isSessionOwner;
-      if (!authorised) return reply("⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴs ᴀɴᴅ ʙᴏᴛ ᴏᴡɴᴇʀs ᴄᴀɴ ᴄᴏɴғɪɢᴜʀᴇ ᴛʜɪs.");
+      if (!admin && !isOwner && !isSessionOwner) return reply("⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴs ᴀɴᴅ ʙᴏᴛ ᴏᴡɴᴇʀs ᴄᴀɴ ᴄᴏɴғɪɢᴜʀᴇ ᴛʜɪs.");
 
       const db = load(myBotId);
       const action = (args[0] || "status").toLowerCase();
       const mode = (args[1] || "").toLowerCase();
 
+      if (action === "debug") {
+        DEBUG = mode !== "off";
+        return reply(`🛡️ ᴀɴᴛɪɢʀᴏᴜᴘsᴛᴀᴛᴜs ᴅᴇʙᴜɢ ${DEBUG ? "ᴏɴ - check Render logs on next status" : "ᴏғғ"}`);
+      }
+
       if (action === "on") {
-        if (!mode) return reply("❌ ᴄʜᴏᴏsᴇ ᴀ ᴍᴏᴅᴇ.\n\n.antigroupstatus on delete\n\nᴡᴀʀɴ ᴀɴᴅ ᴋɪᴄᴋ ᴀʀᴇ ɴᴏᴛ ʀᴇᴀᴅʏ ʏᴇᴛ.");
+        if (!mode) return reply("❌ ᴄʜᴏᴏsᴇ ᴀ ᴍᴏᴅᴇ.\n\n.antigroupstatus on delete");
         if (mode !== "delete") return reply("❌ ᴏɴʟʏ ᴅᴇʟᴇᴛᴇ ᴍᴏᴅᴇ ɪs ʙᴇɪɴɢ ᴛᴇsᴛᴇᴅ.");
         db[chat] = { enabled: true, mode: "delete" };
         save(myBotId, db);
@@ -112,20 +191,17 @@ module.exports = {
 
       if (action === "status") {
         const setting = db[chat] || {};
-        const enabled = setting.enabled === true;
         return reply(
           "🛡️ ᴀɴᴛɪɢʀᴏᴜᴘsᴛᴀᴛᴜs\n\n" +
-          `sᴛᴀᴛᴜs: ${enabled ? "✅ ᴏɴ" : "❌ ᴏғғ"}\n` +
+          `sᴛᴀᴛᴜs: ${setting.enabled ? "✅ ᴏɴ" : "❌ ᴏғғ"}\n` +
           `ᴍᴏᴅᴇ: ${setting.mode || "ɴᴏᴛ sᴇʟᴇᴄᴛᴇᴅ"}\n\n` +
-          ".antigroupstatus on delete\n" +
-          ".antigroupstatus off\n" +
-          ".antigroupstatus status"
+          ".antigroupstatus on delete\n.antigroupstatus off\n.antigroupstatus status\n.antigroupstatus debug on"
         );
       }
 
       return reply("❌ ᴜsᴇ: .antigroupstatus on delete, off, or status");
-    } catch (error) {
-      console.error("[ANTIGROUPSTATUS COMMAND]", error);
+    } catch (e) {
+      console.error("[AGS COMMAND]", e);
       try { return reply("❌ ᴀɴᴛɪɢʀᴏᴜᴘsᴛᴀᴛᴜs ᴄᴏᴍᴍᴀɴᴅ ғᴀɪʟᴇᴅ."); } catch {}
     }
   }
