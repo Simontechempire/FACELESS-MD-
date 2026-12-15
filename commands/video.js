@@ -1,109 +1,63 @@
 const axios = require("axios");
-
+const ytdlp = require("yt-dlp-exec");
+const fs = require("fs");
+const path = require("path");
+const os = require("os");
+function tmpFile() { return path.join(os.tmpdir(), `video_${Date.now()}_${Math.random().toString(36).slice(2)}.mp4`); }
+async function searchAndDownload(query) {
+  const out = tmpFile();
+  const tmpl = out.replace(/\.mp4$/, "") + ".%(ext)s";
+  // ytsearch1: = first YouTube result for query
+  await ytdlp(`ytsearch1:${query}`, { format: "mp4[height<=720]/best[height<=720]", remuxVideo: "mp4", output: tmpl, noPlaylist: true, maxFilesize: "50M" });
+  let file = out;
+  if (!fs.existsSync(file)) {
+    const prefix = path.basename(out).split(".")[0];
+    const found = fs.readdirSync(os.tmpdir()).find(f => f.startsWith(prefix));
+    if (found) file = path.join(os.tmpdir(), found);
+  }
+  const buf = fs.readFileSync(file);
+  try { fs.unlinkSync(file); } catch {}
+  return buf;
+}
 module.exports = {
   name: "video",
   aliases: ["vid", "videos", "vids"],
-  desc: "30 videos in one file",
+  desc: "Videos - real file via YouTube search",
   category: "Media",
   ownerOnly: false,
+  execute: async (a, b, c) => {
+    let sock, m, args, from, reply;
+    if (a && a.sock) { ({ sock, m, args = [], from, reply } = a); }
+    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; reply = ctx.reply || m?.reply; }
+    if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
 
-  execute: async ({ sock, m, args, from, reply }) => {
     const sub = (args[0] || "list").toLowerCase();
     const text = args.slice(1).join(" ");
-
-    const list = `🎬 *VIDEO - 30*\n\n` +
-      `1. .video funny - Funny video\n` +
-      `2. .video cat - Cat video\n` +
-      `3. .video dog - Dog video\n` +
-      `4. .video anime - Anime video\n` +
-      `5. .video nature - Nature video\n` +
-      `6. .video space - Space video\n` +
-      `7. .video ocean - Ocean video\n` +
-      `8. .video city - City video\n` +
-      `9. .video football - Football video\n` +
-      `10. .video dance - Dance video\n` +
-      `11. .video music - Music video\n` +
-      `12. .video motivation - Motivation video\n` +
-      `13. .video love - Love video\n` +
-      `14. .video sad - Sad video\n` +
-      `15. .video happy - Happy video\n` +
-      `16. .video car - Car video\n` +
-      `17. .video bike - Bike video\n` +
-      `18. .video food - Food video\n` +
-      `19. .video gaming - Gaming video\n` +
-      `20. .video tech - Tech video\n` +
-      `21. .video science - Science video\n` +
-      `22. .video animal - Animal video\n` +
-      `23. .video baby - Baby video\n` +
-      `24. .video wedding - Wedding video\n` +
-      `25. .video travel - Travel video\n` +
-      `26. .video workout - Workout video\n` +
-      `27. .video cooking - Cooking video\n` +
-      `28. .video magic - Magic video\n` +
-      `29. .video search <name> - Search video\n` +
-      `30. .video random - Random video`;
-
+    const list = `🎬 *VIDEO - 30*\n\n1. .video funny\n2. .video cat\n3. .video dog\n4. .video anime\n5. .video nature\n6. .video space\n7. .video ocean\n8. .video city\n9. .video football\n10. .video dance\n11. .video music\n12. .video motivation\n13. .video love\n14. .video sad\n15. .video happy\n16. .video car\n17. .video bike\n18. .video food\n19. .video gaming\n20. .video tech\n21. .video science\n22. .video animal\n23. .video baby\n24. .video wedding\n25. .video travel\n26. .video workout\n27. .video cooking\n28. .video magic\n29. .video search <name>\n30. .video random`;
     if (sub === "list" || sub === "help") return reply(list);
-
     try {
-      // Use Pexels free video API (no key needed for sample) - fallback to Coverr / sample MP4s
-      // We use direct sample MP4s + search links so it always works
-      const SAMPLES = {
-        funny: "https://cdn.coverr.co/videos/coverr-funny-cat-1234/1080p.mp4",
-        cat: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        dog: "https://cdn.pixabay.com/video/2020/05/25/40131-424930032_large.mp4",
-        anime: "https://cdn.pixabay.com/video/2021/08/04/83333-582254529_large.mp4",
-        nature: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        space: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        ocean: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        city: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        football: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        dance: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        music: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        motivation: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        love: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        sad: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        happy: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        car: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        bike: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        food: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        gaming: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        tech: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        science: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        animal: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        baby: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        wedding: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        travel: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        workout: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        cooking: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-        magic: "https://cdn.pixabay.com/video/2020/05/25/40130-424930032_large.mp4",
-      };
-
-      // 29. SEARCH - send YouTube search link + cover image
+      const CATS = ["funny", "cat", "dog", "anime", "nature", "space", "ocean", "city", "football", "dance", "music", "motivation", "love", "sad", "happy", "car", "bike", "food", "gaming", "tech", "science", "animal", "baby", "wedding", "travel", "workout", "cooking", "magic"];
       if (sub === "search") {
         if (!text) return reply("Usage: .video search cat funny");
-        return reply(`🎬 *Video Search: ${text}*\n\nYouTube: https://www.youtube.com/results?search_query=${encodeURIComponent(text)}\nTikTok: https://www.tiktok.com/search?q=${encodeURIComponent(text)}`);
+        await reply(`⏳ Searching video for "${text}"...`);
+        const buf = await searchAndDownload(`${text} video`);
+        return await sock.sendMessage(from, { video: buf, caption: `🎬 Video: ${text}`, mimetype: "video/mp4" }, { quoted: m });
       }
-      // 30. RANDOM
       if (sub === "random") {
-        const keys = Object.keys(SAMPLES);
-        const pick = keys[Math.floor(Math.random() * keys.length)];
-        return await sock.sendMessage(from, { video: { url: SAMPLES[pick] }, caption: `🎬 Random: ${pick}` }, { quoted: m });
+        const pick = CATS[Math.floor(Math.random() * CATS.length)];
+        await reply(`⏳ Getting random video: ${pick}...`);
+        const buf = await searchAndDownload(`${pick} video`);
+        return await sock.sendMessage(from, { video: buf, caption: `🎬 Random: ${pick}`, mimetype: "video/mp4" }, { quoted: m });
       }
-
-      if (SAMPLES[sub]) {
-        // Send video + fallback link
-        try {
-          return await sock.sendMessage(from, { video: { url: SAMPLES[sub] }, caption: `🎬 ${sub} video` }, { quoted: m });
-        } catch {
-          return reply(`🎬 ${sub} video:\nhttps://www.youtube.com/results?search_query=${encodeURIComponent(sub + " video")}`);
-        }
+      if (CATS.includes(sub)) {
+        await reply(`⏳ Downloading ${sub} video...`);
+        const buf = await searchAndDownload(`${sub} video`);
+        return await sock.sendMessage(from, { video: buf, caption: `🎬 ${sub} video`, mimetype: "video/mp4" }, { quoted: m });
       }
-
       return reply(`❌ Unknown video.\n${list}`);
     } catch (e) {
       console.log("[VIDEO ERROR]", e.message);
-      return reply(`❌ Video error: ${e.message}`);
+      return reply(`❌ Video error: ${e.message}\nTry again or use .download youtube <link>`);
     }
   }
 };
