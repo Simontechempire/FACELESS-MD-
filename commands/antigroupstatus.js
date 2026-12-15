@@ -1,7 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const DIR = "./database";
+const DIR = path.join(__dirname, "..", "database");
 let DEBUG = false;
 
 function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
@@ -18,75 +18,87 @@ function save(botId, data) {
   fs.writeFileSync(getFile(botId), JSON.stringify(data, null, 2));
 }
 
+function resolveBotId(sock, extra) {
+  return digits(sock?.user?.id) || digits(sock?.sessionBotId) || digits(extra?.botId) || digits(extra?.number) || digits(extra?.config?.botId);
+}
+
 async function isAdmin(sock, groupJid, senderJid) {
   try {
     const meta = await sock.groupMetadata(groupJid);
-    const p = meta.participants.find(x => digits(x.id) === digits(senderJid));
-    return p && (p.admin === "admin" || p.admin === "superadmin");
+    const senderDigits = digits(senderJid);
+    const p = meta.participants.find(x =>
+      digits(x.id) === senderDigits ||
+      digits(x.phoneNumber) === senderDigits ||
+      digits(x.lid) === senderDigits
+    );
+    return !!(p && (p.admin === "admin" || p.admin === "superadmin"));
   } catch { return false; }
 }
 
-// ✅ Unwrap ALL wrappers Baileys uses - ephemeral / viewOnce / edited / album
 function unwrap(msg) {
   if (!msg || typeof msg !== "object") return null;
   let cur = msg, depth = 0;
-  while (cur && depth < 6) {
+  while (cur && depth < 8) {
     if (cur.ephemeralMessage?.message) { cur = cur.ephemeralMessage.message; depth++; continue; }
     if (cur.viewOnceMessage?.message) { cur = cur.viewOnceMessage.message; depth++; continue; }
     if (cur.viewOnceMessageV2?.message) { cur = cur.viewOnceMessageV2.message; depth++; continue; }
+    if (cur.viewOnceMessageV2Extension?.message) { cur = cur.viewOnceMessageV2Extension.message; depth++; continue; }
     if (cur.editedMessage?.message) { cur = cur.editedMessage.message; depth++; continue; }
     if (cur.documentWithCaptionMessage?.message) { cur = cur.documentWithCaptionMessage.message; depth++; continue; }
+    if (cur.deviceSentMessage?.message) { cur = cur.deviceSentMessage.message; depth++; continue; }
     break;
   }
   return cur;
 }
 
-// ✅ REAL Baileys format - from docs
-// groupStatusMentionMessage = { groupJid, statusMessageId, statusMessage? }
-// groupStatusMessageV2 = status posted INSIDE group, statusKind = 'group'
+function hasGroupStatusContext(inner) {
+  if (!inner || typeof inner !== "object") return false;
+  for (const key of Object.keys(inner)) {
+    const val = inner[key];
+    if (val && typeof val === "object" && val.contextInfo?.isGroupStatus) return true;
+  }
+  return false;
+}
+
 function parseStatus(m) {
   if (!m) return null;
   const inner = unwrap(m.message || {});
   if (!inner) return null;
+  const remoteJid = m.key?.remoteJid;
 
-  // 1️⃣ Group mentioned in a normal Status -> notice IN group chat
   if (inner.groupStatusMentionMessage) {
     const g = inner.groupStatusMentionMessage;
-    const target = g.groupJid || g.groupjid || m.key?.remoteJid;
-    return { kind: "mention", target, deleteOpts: {} };
-  }
-
-  // 2️⃣ Group Status posted INSIDE group -> needs groupStatus:true to delete
-  if (inner.groupStatusMessageV2 || inner.groupStatusMessage || m.statusKind === "group") {
-    const target = m.key?.remoteJid;
+    const target = g.groupJid || g.groupjid || g.message?.groupJid || remoteJid;
     if (target && String(target).endsWith("@g.us")) {
-      return { kind: "groupStatus", target, deleteOpts: { groupStatus: true } };
+      return { kind: "mention", target, groupStatus: false };
     }
+    return null;
   }
 
-  // 3️⃣ Private status mention - ignore for groups, but log in debug
+  const isGroupStatus =
+    m.isGroupStatus === true ||
+    !!inner.groupStatusMessageV2 ||
+    !!inner.groupStatusMessage ||
+    hasGroupStatusContext(inner) ||
+    hasGroupStatusContext(unwrap(inner.groupStatusMessageV2?.message || inner.groupStatusMessage?.message || {}));
+
+  if (isGroupStatus && remoteJid && String(remoteJid).endsWith("@g.us")) {
+    return { kind: "groupStatus", target: remoteJid, groupStatus: true };
+  }
+
   if (inner.statusMentionMessage) {
-    return { kind: "privateMention", target: null, deleteOpts: {} };
+    return { kind: "privateMention", target: null, groupStatus: false };
   }
 
   return null;
 }
 
-function getBotIds(sock, extra) {
-  const ids = new Set();
-  const add = (v) => { const d = digits(v); if (d) ids.add(d); };
-  add(sock?.sessionBotId); add(sock?.user?.id); add(sock?.user?.lid);
-  add(extra?.botId); add(extra?.number); add(extra?.config?.botId);
-  return [...ids];
-}
-
 function isEnabledFor(sock, targetGroup, extra) {
-  for (const id of getBotIds(sock, extra)) {
-    const db = load(id);
-    const s = db[targetGroup];
-    if (s?.enabled && s.mode === "delete") return { enabled: true, botId: id };
-  }
-  return { enabled: false };
+  const botId = resolveBotId(sock, extra);
+  if (!botId) return { enabled: false, botId };
+  const db = load(botId);
+  const s = db[targetGroup];
+  return { enabled: !!(s?.enabled && s.mode === "delete"), botId };
 }
 
 async function tryDelete(sock, m, parsed, extra) {
@@ -94,49 +106,49 @@ async function tryDelete(sock, m, parsed, extra) {
   if (!target || !String(target).endsWith("@g.us")) return;
   if (m.key?.fromMe) return;
 
-  const { enabled } = isEnabledFor(sock, target, extra);
+  const { enabled, botId } = isEnabledFor(sock, target, extra);
   if (!enabled) {
-    if (DEBUG) console.log(`[AGS] ${parsed.kind} in ${target} but OFF - skipping`);
+    if (DEBUG) console.log(`[AGS] ${parsed.kind} in ${target} but OFF for bot ${botId} - skipping`);
     return;
   }
 
   console.log(`[AGS] ${parsed.kind} detected in ${target} from ${m.key?.participant || m.key?.remoteJid} - deleting`);
-  try {
-    // ✅ Real delete: same key that arrived in the group, same group JID
-    await sock.sendMessage(target, { delete: m.key }, parsed.deleteOpts);
-    console.log(`[AGS] Deleted ✅ ${parsed.kind} in ${target}`);
-  } catch (e) {
-    // Retry without groupStatus flag, then with it - WhatsApp is picky
+  const attempts = parsed.groupStatus
+    ? [{ delete: m.key, groupStatus: true }, { delete: m.key }]
+    : [{ delete: m.key }, { delete: m.key, groupStatus: true }];
+
+  let lastError = null;
+  for (const content of attempts) {
     try {
-      const retryOpts = parsed.deleteOpts.groupStatus ? {} : { groupStatus: true };
-      await sock.sendMessage(target, { delete: m.key }, retryOpts);
-      console.log(`[AGS] Deleted on retry ✅`);
-    } catch (e2) {
-      console.log(`[AGS] DELETE FAIL in ${target}:`, e2.message, "| first:", e.message);
+      await sock.sendMessage(target, content);
+      console.log(`[AGS] Deleted ${parsed.kind} in ${target}`);
+      return;
+    } catch (e) {
+      lastError = e;
     }
   }
+  console.log(`[AGS] DELETE FAIL in ${target}:`, lastError?.message);
 }
 
-// ✅ SELF-ATTACH - sees messages BEFORE sessionManager filters status@broadcast
 function attach(sock) {
   if (!sock || sock._agsAttached) return;
   sock._agsAttached = true;
-  sock.ev.on("messages.upsert", async ({ messages }) => {
+  sock.ev.on("messages.upsert", async ({ messages, type }) => {
     try {
+      if (type && type !== "notify") return;
       for (const m of messages || []) {
         if (!m) continue;
         if (DEBUG) {
           const inner = unwrap(m.message || {});
-          console.log(`[AGS DEBUG] from=${m.key?.remoteJid} participant=${m.key?.participant} statusKind=${m.statusKind} types=${inner ? Object.keys(inner).join(",") : "none"} stub=${m.messageStubType}`);
+          console.log(`[AGS DEBUG] from=${m.key?.remoteJid} participant=${m.key?.participant} isGroupStatus=${m.isGroupStatus} types=${inner ? Object.keys(inner).join(",") : "none"} stub=${m.messageStubType}`);
         }
         const parsed = parseStatus(m);
-        if (!parsed) continue;
-        if (parsed.kind === "privateMention") continue;
+        if (!parsed || parsed.kind === "privateMention") continue;
         await tryDelete(sock, m, parsed, {});
       }
     } catch (e) { console.log("[AGS EV]", e.message); }
   });
-  console.log("[AGS] Listener attached ✅");
+  console.log("[AGS] Listener attached");
 }
 
 module.exports = {
@@ -144,8 +156,9 @@ module.exports = {
   aliases: ["ags", "groupstatusguard"],
   description: "Delete group status mentions + group statuses",
   attachEngine: attach,
+  attach,
 
-  onMessage: async ({ sock, m, from }) => {
+  onMessage: async ({ sock, m }) => {
     try {
       attach(sock);
       const parsed = parseStatus(m);
@@ -160,7 +173,7 @@ module.exports = {
       const isGroup = String(chat || "").endsWith("@g.us");
       if (!isGroup) return reply("❌ ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ɪɴsɪᴅᴇ ɢʀᴏᴜᴘs ᴏɴʟʏ.");
 
-      const myBotId = digits(botId || number || config?.botId || sock?.sessionBotId);
+      const myBotId = resolveBotId(sock, { botId, number, config });
       if (!myBotId) return reply("❌ ʙᴏᴛ ɪᴅᴇɴᴛɪᴛʏ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ.");
 
       const admin = await isAdmin(sock, chat, senderJid || sender);
@@ -172,7 +185,7 @@ module.exports = {
 
       if (action === "debug") {
         DEBUG = mode !== "off";
-        return reply(`🛡️ ᴀɴᴛɪɢʀᴏᴜᴘsᴛᴀᴛᴜs ᴅᴇʙᴜɢ ${DEBUG ? "ᴏɴ - check Render logs on next status" : "ᴏғғ"}`);
+        return reply(`🛡️ ᴀɴᴛɪɢʀᴏᴜᴘsᴛᴀᴛᴜs ᴅᴇʙᴜɢ ${DEBUG ? "ᴏɴ - check logs on next status" : "ᴏғғ"}`);
       }
 
       if (action === "on") {
