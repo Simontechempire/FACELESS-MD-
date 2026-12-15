@@ -1,7 +1,5 @@
-Here is upgraded `README.md` — copy and replace your old one:
-<div align="center">
 
-# 🤖 FACELESS X MD
+ *🤖 FACELESS X MD*
 
 ### 🔥 The New Advance WhatsApp Bot — Created By **FACELESS**
 
