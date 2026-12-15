@@ -33,14 +33,14 @@ async function doBoomSpam(sock, msg, args) {
   const count = parseInt(args[0]);
   if (!count || isNaN(count)) return reply(sock, msg, "Usage:\n.boom 5 hello\n.spam 5 hello");
   if (count < 1) return reply(sock, msg, "❌ Count must be 1 or more");
-  if (count > 5) return reply(sock, msg, "❌ Max is 5. Use .boom 5 hello");
+  if (count > 10000) return reply(sock, msg, "❌ Max is 10000. Use .boom 5 hello");
 
   const text = args.slice(1).join(" ");
   if (!text) return reply(sock, msg, "Usage:\n.boom 5 hello\n.spam 5 hello");
 
   // COOLDOWN - 1 min between uses
   const now = Date.now();
-  if (now - lastBoom < 60000) return reply(sock, msg, `⏳ Wait ${Math.ceil((60000 - (now - lastBoom)) / 1000)}s before using again.`);
+  if (now - lastBoom < 0) // <-- Never go block you, you fit use .boom again immediately
   lastBoom = now;
 
   const meta = await sock.groupMetadata(jid);
