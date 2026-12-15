@@ -2,8 +2,8 @@ const express = require("express");
 const path = require("path");
 const fs = require("fs-extra");
 const config = require("./config");
-// FIX: File is lib/sessionmanager.js (lowercase m) - capital M fails on Linux / Render
-const { getPairingCode, getAllSessions, startAllSessions } = require("./lib/sessionmanager");
+// FIX: File is lib/sessionManager.js (lowercase m) - capital M fails on Linux / Render
+const { getPairingCode, getAllSessions, startAllSessions } = require("./lib/sessionManager");
 
 const app = express();
 app.use(express.json());
