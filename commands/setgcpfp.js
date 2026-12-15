@@ -47,9 +47,37 @@ async function getAdmins(sock, chat) {
   } catch { return { admins: new Set(), botAdmin: false, metadata: null }; }
 }
 
+// ✅ FIX: Get contextInfo from ANY message type, not just extendedText
+function getCtx(m) {
+  const msg = m?.message || {};
+  return msg.extendedTextMessage?.contextInfo
+    || msg.imageMessage?.contextInfo
+    || msg.videoMessage?.contextInfo
+    || msg.documentMessage?.contextInfo
+    || msg.stickerMessage?.contextInfo
+    || msg.viewOnceMessage?.message?.imageMessage?.contextInfo
+    || msg.viewOnceMessageV2?.message?.imageMessage?.contextInfo
+    || {};
+}
+// ✅ FIX: Unwrap quoted image from viewOnce / normal
+function getQuotedImage(quotedMsg) {
+  if (!quotedMsg) return null;
+  if (quotedMsg.imageMessage) return quotedMsg.imageMessage;
+  if (quotedMsg.viewOnceMessage?.message?.imageMessage) return quotedMsg.viewOnceMessage.message.imageMessage;
+  if (quotedMsg.viewOnceMessageV2?.message?.imageMessage) return quotedMsg.viewOnceMessageV2.message.imageMessage;
+  return null;
+}
+function getOwnImage(m) {
+  const msg = m?.message || {};
+  if (msg.imageMessage) return msg.imageMessage;
+  if (msg.viewOnceMessage?.message?.imageMessage) return msg.viewOnceMessage.message.imageMessage;
+  if (msg.viewOnceMessageV2?.message?.imageMessage) return msg.viewOnceMessageV2.message.imageMessage;
+  return null;
+}
+
 module.exports = {
   name: "setgcpfp",
-  aliases: ["setgcpp", "setgrouppp", "grouppp"], // FIX: Remove "setpp" - e belong to .owner setpp (bot pp), not group pp
+  aliases: ["setgcpp", "setgrouppp", "grouppp"],
   desc: "Change group profile picture",
   category: "Group",
   ownerOnly: false,
@@ -73,18 +101,25 @@ module.exports = {
     if (!metadata) return reply("❌ Could not load group info. Try again.");
     if (!botAdmin) return reply("❌ Bot must be admin to change group picture.");
 
-    const ctx = m?.message?.extendedTextMessage?.contextInfo || {};
+    const ctx = getCtx(m);
     const quotedMsg = ctx?.quotedMessage;
-    let isQuoted = !!quotedMsg?.imageMessage;
-    let isOwn = !!m?.message?.imageMessage;
+    const quotedImage = getQuotedImage(quotedMsg);
+    const ownImage = getOwnImage(m);
+    let isQuoted = !!quotedImage;
+    let isOwn = !!ownImage;
     if (!isQuoted && !isOwn) {
       return reply("❌ Usage: Send / reply to an image with `.setgcpfp`\nExample: Reply to image + type `.setgcpfp`");
     }
     try {
       let buffer = null;
       if (isQuoted) {
-        // FIX: Full key with participantAlt + fromMe check via senderIds
+        // ✅ FIX: fromMe must match who sent the quoted message, not always false
+        // If quoted is from bot, fromMe = true, else false. Baileys needs this to decrypt.
         const qParticipant = ctx.participant || ctx.participantAlt || sender;
+        const qIsFromMe = qParticipant === sock.user?.id || digits(qParticipant) === digits(sock.user?.id) || digits(qParticipant) === digits(sock.user?.lid);
+        // ✅ FIX: Pass full quoted message object, not just imageMessage, so Baileys can decrypt
+        const fullQuoted = { ...quotedMsg };
+        if (!fullQuoted.imageMessage && quotedImage) fullQuoted.imageMessage = quotedImage;
         buffer = await downloadMediaMessage(
           {
             key: {
@@ -92,9 +127,9 @@ module.exports = {
               id: ctx.stanzaId,
               participant: qParticipant,
               participantAlt: ctx.participantAlt,
-              fromMe: false
+              fromMe: qIsFromMe
             },
-            message: quotedMsg
+            message: fullQuoted
           },
           "buffer", {},
           { logger: sock.logger || { level: "silent" }, reuploadRequest: sock.updateMediaMessage }
