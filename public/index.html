@@ -3,160 +3,138 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>FACELESS X MD - Pairing</title>
+<title>FACELESS X MD - Faceless is Tech</title>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800;900&family=JetBrains+Mono:wght@700;800&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;margin:0;padding:0;font-family:'Outfit',sans-serif;-webkit-tap-highlight-color:transparent}
-body{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;background:#070707;color:#fff;overflow-x:hidden}
-/* ===== 33. CLEAR MODE - NO HEAVY BLUR ===== */
-#loader{position:fixed;inset:0;z-index:100;background:#070b1a;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;transition:opacity .6s,visibility .6s}
+body{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;background:#050510;color:#fff;overflow-x:hidden}
+/* ✅ VIDEO BACKGROUND - FULL SCREEN */
+#bgVideo{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;pointer-events:none}
+#bgOverlay{position:fixed;inset:0;z-index:1;background:rgba(5,5,16,.72);pointer-events:none}
+#bgOverlay::after{content:'';position:absolute;inset:0;background:radial-gradient(circle at 50% 30%,transparent 0%,rgba(5,5,16,.85) 100%)}
+/* ===== LOADER - GALAXY ===== */
+#loader{position:fixed;inset:0;z-index:100;background:#050510;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;transition:opacity .6s,visibility .6s}
 #loader.hide{opacity:0;visibility:hidden}
-.snow{position:absolute;top:-20px;color:#fff;opacity:.9;animation:fall linear infinite;pointer-events:none}
-@keyframes fall{to{transform:translateY(110vh) rotate(360deg)}}
-.stars{position:absolute;width:100%;height:100%;background-image:radial-gradient(2px 2px at 20% 30%,#fff,transparent),radial-gradient(2px 2px at 60% 10%,#fff,transparent),radial-gradient(1.5px 1.5px at 80% 40%,#fff,transparent),radial-gradient(2px 2px at 30% 70%,#fff,transparent);animation:twinkle 2s infinite alternate}
-@keyframes twinkle{from{opacity:.4}to{opacity:1}}
-.moon{position:absolute;top:22px;right:24px;font-size:38px;filter:drop-shadow(0 0 18px #ffe98a);animation:moonFloat 3s ease-in-out infinite}
-@keyframes moonFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
-.santaScene{position:relative;width:100%;max-width:420px;height:185px;display:flex;align-items:center;justify-content:center}
-.sleighWrap{display:flex;align-items:center;gap:2px;animation:sleighMove 2.8s ease-in-out infinite}
-@keyframes sleighMove{0%,100%{transform:translateY(0) translateX(-6px)}50%{transform:translateY(-12px) translateX(6px)}}
-.reindeer{font-size:62px;animation:reindeerRun .6s infinite alternate}
-@keyframes reindeerRun{from{transform:translateY(0) rotate(-2deg)}to{transform:translateY(-8px) rotate(2deg)}}
-.santa{font-size:78px;animation:santaBounce .6s infinite alternate}
-@keyframes santaBounce{from{transform:translateY(0) rotate(-2deg)}to{transform:translateY(-6px) rotate(2deg)}}
-.sleigh{font-size:56px;margin-left:-8px}
-.bells{position:absolute;top:8px;left:50%;transform:translateX(-50%);display:flex;gap:14px;font-size:26px}
-.bells span{animation:bellRing .5s infinite alternate;transform-origin:top center;display:block}
-@keyframes bellRing{from{transform:rotate(-18deg)}to{transform:rotate(18deg)}}
-.jingleText{font-size:11px;letter-spacing:4px;color:#ffd700;font-weight:800;animation:jinglePulse 1s infinite}
-@keyframes jinglePulse{0%,100%{opacity:.6}50%{opacity:1}}
-.loaderTitle{font-size:32px;font-weight:900;text-align:center;line-height:1.05;margin-top:8px}
-.loaderTitle span{background:linear-gradient(90deg,#ff3b3b,#ffd700,#25D366,#00D4FF);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-size:200% auto;animation:gradMove 2s linear infinite}
+/* Loader also uses video as background */
+#loaderVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.35;pointer-events:none}
+#loaderContent{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center}
+.star{position:absolute;background:#fff;border-radius:50%;animation:twinkle 2s infinite alternate;pointer-events:none}
+@keyframes twinkle{from{opacity:.2;transform:scale(.7)}to{opacity:1;transform:scale(1.2)}}
+.rocket{font-size:90px;animation:rocketFly 2.2s ease-in-out infinite;filter:drop-shadow(0 0 20px #00D4FF)}
+@keyframes rocketFly{0%,100%{transform:translateY(0) rotate(-8deg)}50%{transform:translateY(-18px) rotate(8deg)}}
+.fire{font-size:30px;margin-top:-18px;animation:fireFlick .3s infinite alternate}
+@keyframes fireFlick{from{transform:scale(1)}to{transform:scale(1.3)}}
+.loaderTitle{font-size:34px;font-weight:900;text-align:center;line-height:1.05;margin-top:14px}
+.loaderTitle span{background:linear-gradient(90deg,#a855f7,#00D4FF,#25D366,#ffd700);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-size:200% auto;animation:gradMove 2s linear infinite}
 @keyframes gradMove{to{background-position:200% center}}
-.loaderSub{color:#d0d6ea;font-size:14px;margin-top:8px;text-align:center;font-weight:600}.loaderSub b{color:#fff}
-.christmasTree{font-size:28px;position:absolute;left:18px;bottom:58px;animation:treeGlow 1.5s infinite alternate}
-@keyframes treeGlow{from{filter:drop-shadow(0 0 2px #ffd700)}to{filter:drop-shadow(0 0 14px #ffd700)}}
-.gift{font-size:28px;position:absolute;right:20px;bottom:58px;animation:giftBounce 1s infinite alternate}
-@keyframes giftBounce{from{transform:translateY(0)}to{transform:translateY(-8px)}}
-.progressWrap{width:min(330px,84%);margin-top:22px}
-.progressTop{display:flex;justify-content:space-between;font-size:14px;font-weight:800;margin-bottom:8px}
-.progressTop #pct{color:#ffd700;font-family:'JetBrains Mono',monospace;font-size:20px}
-.progressBar{height:18px;background:#1e1e1e;border:2px solid #333;border-radius:100px;overflow:hidden;position:relative}
-.progressFill{height:100%;width:0%;background:linear-gradient(90deg,#ff3b3b,#ffd700,#25D366,#00D4FF);background-size:200% auto;border-radius:100px;animation:gradMove 1s linear infinite;transition:width .15s}
-.progressBar::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.4),transparent);animation:shineBar 1.2s infinite}
-@keyframes shineBar{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
-.loaderFooter{margin-top:18px;font-size:11px;color:#8a93b8;letter-spacing:1px}.loaderFooter b{color:#ffd700}
-/* 31. SOUND BUTTON */
-.soundBtn{margin-top:14px;background:#1a1a1a;color:#ffd700;border:1px solid #ffd700;padding:9px 16px;border-radius:100px;font-size:12px;font-weight:800;cursor:pointer}
-/* ===== DASHBOARD - CLEAR + BOLD ===== */
+.loaderSub{color:#fff;font-size:14px;margin-top:10px;text-align:center;font-weight:600;text-shadow:0 2px 10px #000}
+.loaderSub b{color:#fff}
+.progressWrap{width:min(330px,84%);margin-top:24px}
+.progressTop{display:flex;justify-content:space-between;font-size:14px;font-weight:800;margin-bottom:8px;color:#fff}
+.progressTop #pct{color:#00D4FF;font-family:'JetBrains Mono',monospace;font-size:20px}
+.progressBar{height:18px;background:rgba(255,255,255,.15);border:2px solid rgba(255,255,255,.3);border-radius:100px;overflow:hidden;position:relative}
+.progressFill{height:100%;width:0%;background:linear-gradient(90deg,#a855f7,#00D4FF,#25D366);background-size:200% auto;border-radius:100px;animation:gradMove 1s linear infinite;transition:width .15s}
+.loaderFooter{margin-top:18px;font-size:11px;color:#ddd;letter-spacing:1px;text-shadow:0 1px 5px #000}.loaderFooter b{color:#00D4FF}
+/* ===== MAIN ===== */
 #main{position:relative;z-index:2;width:100%;max-width:440px;opacity:0;transform:translateY(20px);transition:.6s}
 #main.show{opacity:1;transform:translateY(0)}
-/* 38. LOGO BACKGROUND - FULL DASHBOARD */
-.logoBgFull{position:fixed;inset:0;z-index:0;display:flex;align-items:center;justify-content:center;pointer-events:none;opacity:.07;font-size:340px;filter:grayscale(0)}
-.card{position:relative;z-index:2;background:#121212;border:2px solid #2a2a2a;border-radius:28px;padding:26px 22px 20px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,.8)}
+.card{position:relative;z-index:2;background:rgba(10,10,25,.82);backdrop-filter:blur(12px);border:2px solid rgba(168,85,247,.6);border-radius:28px;padding:26px 22px 20px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,.7)}
 .badge{display:inline-flex;align-items:center;gap:6px;background:#12351f;border:1px solid #25D366;color:#25D366;font-size:11px;font-weight:800;letter-spacing:1.2px;padding:7px 13px;border-radius:100px;margin-bottom:14px}
 .badge i{width:8px;height:8px;background:#25D366;border-radius:50%;display:block;animation:pulse 1.6s infinite}
 @keyframes pulse{70%{box-shadow:0 0 0 8px rgba(37,211,102,0)}100%{box-shadow:0 0 0 0 rgba(37,211,102,0)}}
-/* 16. LOGO WITH BACKGROUND */
-.logoBg{width:96px;height:96px;margin:0 auto 12px;border-radius:28px;position:relative;overflow:hidden;background:linear-gradient(135deg,#0f2a1a,#1a1a2e);border:3px solid #25D366;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 4px rgba(37,211,102,.15),0 12px 30px rgba(0,0,0,.6);animation:logoFloat 3s ease-in-out infinite}
-.logoBg::before{content:'🎅';position:absolute;font-size:56px;opacity:.25}
-.logoBg b{position:relative;z-index:2;font-size:40px}
+.logoBg{width:96px;height:96px;margin:0 auto 12px;border-radius:28px;position:relative;overflow:hidden;background:linear-gradient(135deg,#3b0764,#0ea5e9);border:3px solid #a855f7;display:flex;align-items:center;justify-content:center;box-shadow:0 0 30px rgba(168,85,247,.6);animation:logoFloat 3s ease-in-out infinite}
+.logoBg b{font-size:42px}
 @keyframes logoFloat{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-6px) rotate(2deg)}}
 h1{font-size:30px;font-weight:900;letter-spacing:-.5px;line-height:1}
-h1 span{background:linear-gradient(90deg,#25D366,#00D4FF);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
-.sub{color:#c8c8c8;font-size:14px;margin:8px 0 18px;line-height:1.5;font-weight:500}.sub b{color:#fff}
-/* 36. LIVE STATUS */
+h1 span{background:linear-gradient(90deg,#a855f7,#00D4FF);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.sub{color:#e5e5e5;font-size:14px;margin:8px 0 18px;line-height:1.5;font-weight:500}.sub b{color:#fff}
 .liveStatus{display:flex;gap:8px;margin-bottom:16px}
-.liveBox{flex:1;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:14px;padding:10px 6px}
-.liveBox b{display:block;font-size:16px}.liveBox small{color:#999;font-size:11px;font-weight:700}
+.liveBox{flex:1;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);border-radius:14px;padding:10px 6px}
+.liveBox b{display:block;font-size:16px}.liveBox small{color:#ccc;font-size:11px;font-weight:700}
 .inputBox{text-align:left}.inputBox label{font-size:12px;font-weight:800;color:#ddd;letter-spacing:.5px;margin-left:4px}
 .inputRow{display:flex;gap:8px;margin-top:7px}
 .flag{background:#1e1e1e;border:1px solid #333;border-radius:14px;padding:0 13px;display:flex;align-items:center;font-size:19px}
-input{flex:1;width:100%;padding:16px 14px;border-radius:14px;border:2px solid #333;background:#1e1e1e;color:#fff;font-size:17px;outline:none;font-weight:700}
-input:focus{border-color:#25D366}
-.hint{font-size:12px;color:#999;margin:7px 0 0 4px;font-weight:600}
-/* 34. BIG BOLD BUTTONS */
-button{width:100%;margin-top:16px;padding:17px;border:none;border-radius:16px;cursor:pointer;background:linear-gradient(90deg,#25D366,#1eb856);color:#000;font-weight:900;font-size:17px;box-shadow:0 10px 25px rgba(37,211,102,.3);transition:.2s;position:relative;overflow:hidden}
+input{flex:1;width:100%;padding:16px 14px;border-radius:14px;border:2px solid #333;background:rgba(0,0,0,.5);color:#fff;font-size:17px;outline:none;font-weight:700}
+input:focus{border-color:#a855f7}
+.hint{font-size:12px;color:#ccc;margin:7px 0 0 4px;font-weight:600}
+button{width:100%;margin-top:16px;padding:17px;border:none;border-radius:16px;cursor:pointer;background:linear-gradient(90deg,#a855f7,#00D4FF);color:#fff;font-weight:900;font-size:17px;box-shadow:0 10px 25px rgba(168,85,247,.4);transition:.2s;position:relative;overflow:hidden}
 button:active{transform:scale(.97)}button:disabled{opacity:.7}
-button::after{content:'';position:absolute;top:0;left:-100%;width:60%;height:100%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent);animation:shine 2.8s infinite}
-@keyframes shine{to{left:160%}}
 #msg{margin-top:12px;min-height:18px;font-size:14px;font-weight:700}.status{color:#25D366}.error{color:#ff6b6b;animation:shake .3s}
 @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
-.code{margin-top:16px;display:none;background:#0f2a1a;border:2px dashed #25D366;border-radius:20px;padding:18px 14px 14px;animation:pop .4s}
+.code{margin-top:16px;display:none;background:#0f0a1f;border:2px dashed #a855f7;border-radius:20px;padding:18px 14px 14px;animation:pop .4s}
 @keyframes pop{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:scale(1)}}
 .code small{font-size:11px;letter-spacing:1.5px;color:#aaa;font-weight:800}
-.code b{display:block;font-family:'JetBrains Mono',monospace;font-size:40px;letter-spacing:8px;color:#25D366;margin:8px 0 2px}
-.timer{font-size:13px;color:#ffb020;font-weight:800}.timer b{font-size:14px;display:inline;letter-spacing:0;color:#ffb020;margin:0}
-.copyBtn{margin-top:12px;background:#fff;color:#000;padding:12px;font-size:15px;box-shadow:none}.copyBtn::after{display:none}
+.code b{display:block;font-family:'JetBrains Mono',monospace;font-size:40px;letter-spacing:8px;color:#00D4FF;margin:8px 0 2px}
+.timer{font-size:13px;color:#ffb020;font-weight:800}
+.copyBtn{margin-top:12px;background:#fff;color:#000;padding:12px;font-size:15px;box-shadow:none}
 .successBox{display:none;margin-top:14px;background:#122e1a;border:2px solid #25D366;border-radius:16px;padding:14px;font-size:15px;font-weight:800;color:#25D366;animation:pop .4s}
-/* 39. STEP PROGRESS */
 .stepProgress{display:flex;justify-content:space-between;margin:18px 0 0;position:relative}
 .stepProgress::before{content:'';position:absolute;top:13px;left:10%;right:10%;height:3px;background:#2a2a2a;z-index:0}
 .stepProgress .sp{position:relative;z-index:1;text-align:center;flex:1}
 .stepProgress .sp i{width:26px;height:26px;border-radius:50%;background:#2a2a2a;color:#fff;font-style:normal;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center;margin:0 auto 4px;border:2px solid #333}
-.stepProgress .sp.active i{background:#25D366;color:#000;border-color:#25D366}
-.stepProgress .sp small{font-size:10px;font-weight:700;color:#999}.stepProgress .sp.active small{color:#25D366}
-.steps{margin-top:16px;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:18px;padding:14px;text-align:left}
+.stepProgress .sp.active i{background:#a855f7;color:#fff;border-color:#a855f7}
+.stepProgress .sp small{font-size:10px;font-weight:700;color:#999}.stepProgress .sp.active small{color:#a855f7}
+.steps{margin-top:16px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:18px;padding:14px;text-align:left}
 .steps h3{font-size:13px;margin-bottom:9px}
-.step{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:#ccc;line-height:1.5;margin-bottom:8px;font-weight:500}.step:last-child{margin-bottom:0}
-.num{width:22px;height:22px;min-width:22px;border-radius:50%;background:#25D366;color:#000;font-weight:800;font-size:12px;display:flex;align-items:center;justify-content:center}
+.step{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:#ddd;line-height:1.5;margin-bottom:8px;font-weight:500}.step:last-child{margin-bottom:0}
+.num{width:22px;height:22px;min-width:22px;border-radius:50%;background:#a855f7;color:#fff;font-weight:800;font-size:12px;display:flex;align-items:center;justify-content:center}
 .step b{color:#fff}
-/* 40. WHATSAPP OPEN BUTTON */
-.waBtn{background:#fff;color:#000;margin-top:10px}.waBtn::after{display:none}
-/* 37. TOGGLE SNOW / SOUND */
+.waBtn{background:#fff;color:#000;margin-top:10px}
 .toggles{display:flex;gap:8px;margin-top:12px}
-.toggles button{background:#1e1e1e;color:#fff;border:1px solid #333;box-shadow:none;padding:10px;font-size:12px;margin:0}.toggles button::after{display:none}.toggles button.on{background:#25D366;color:#000;border-color:#25D366}
-.footer{margin-top:14px;font-size:11px;color:#777}.footer b{color:#aaa}
-/* 32. CONFETTI */
+.toggles button{background:#1e1e1e;color:#fff;border:1px solid #333;box-shadow:none;padding:10px;font-size:12px;margin:0}
+.toggles button.on{background:#a855f7;color:#fff;border-color:#a855f7}
+.footer{margin-top:14px;font-size:11px;color:#aaa}.footer b{color:#fff}
 .confetti{position:fixed;top:-10px;z-index:200;pointer-events:none;animation:confFall linear forwards}
 @keyframes confFall{to{transform:translateY(110vh) rotate(720deg)}}
 </style>
 </head>
 <body>
+<!-- ✅ VIDEO BACKGROUND -->
+<video id="bgVideo" autoplay muted loop playsinline preload="auto" src="https://files.catbox.moe/2trg1n.mp4"></video>
+<div id="bgOverlay"></div>
+
 <div id="loader">
-  <div class="stars"></div><div class="moon">🌕</div><div class="christmasTree">🎄</div><div class="gift">🎁</div>
-  <div class="bells"><span>🔔</span><span>🔔</span><span>🔔</span></div>
-  <div class="jingleText">✦ JINGLE BELLS ✦ JINGLE BELLS ✦</div>
-  <div class="santaScene"><div class="sleighWrap"><div class="reindeer">🦌</div><div class="reindeer">🦌</div><div class="santa">🎅</div><div class="sleigh">🛷</div></div></div>
+  <video id="loaderVideo" autoplay muted loop playsinline preload="auto" src="https://files.catbox.moe/2trg1n.mp4"></video>
+  <div id="loaderContent">
+  <div class="rocket">🚀</div><div class="fire">🔥</div>
   <div class="loaderTitle"><span>FACELESS X MD</span></div>
-  <p class="loaderSub">🎅 Father Christmas is delivering your bot...<br><b>Please wait, loading magic</b> ✨</p>
-  <div class="progressWrap"><div class="progressTop"><span id="loadText">Loading Santa...</span><span id="pct">0%</span></div><div class="progressBar"><div class="progressFill" id="fill"></div></div></div>
-  <button class="soundBtn" style="width:auto" onclick="playJingle()">🔔 TAP FOR JINGLE BELLS SOUND</button>
-  <div class="loaderFooter">🎄 MERRY CHRISTMAS • <b>FACELESS X MD</b> • 🦌</div>
+  <p class="loaderSub">🚀 Launching your bot to the galaxy...<br><b>Please wait, preparing orbit</b> ✨</p>
+  <div class="progressWrap"><div class="progressTop"><span id="loadText">Ignition...</span><span id="pct">0%</span></div><div class="progressBar"><div class="progressFill" id="fill"></div></div></div>
+  <div class="loaderFooter">🌌 GALAXY EDITION • <b>FACELESS X MD</b> • V2 🚀</div>
+  </div>
 </div>
-<div class="logoBgFull">🤖</div>
+
 <div id="main"><div class="card">
-  <div class="badge"><i></i> ● ONLINE • MULTI SESSION</div>
-  <div class="logoBg"><b>🤖</b></div>
+  <div class="badge"><i></i> ● ONLINE • MULTI SESSION • V2</div>
+  <div class="logoBg"><b>🚀</b></div>
   <h1>FACELESS <span>X MD</span></h1>
   <p class="sub">Your own WhatsApp Bot.<br><b>No coding needed</b> - Just pair & go online in 30 seconds.</p>
-  <div class="liveStatus"><div class="liveBox"><b id="clock">--:--</b><small>⏰ TIME</small></div><div class="liveBox"><b>🟢 ONLINE</b><small>SERVER</small></div><div class="liveBox"><b id="visitors">1,248</b><small>👥 USERS</small></div></div>
+  <div class="liveStatus"><div class="liveBox"><b id="clock">--:--</b><small>⏰ TIME</small></div><div class="liveBox"><b>🟢 ONLINE</b><small>SERVER</small></div><div class="liveBox"><b id="visitors">2,419</b><small>👥 USERS</small></div></div>
   <div class="inputBox"><label>WHATSAPP NUMBER</label><div class="inputRow"><div class="flag">🌍</div><input id="number" type="tel" inputmode="numeric" placeholder="234 807 156 915" /></div><div class="hint">Example: 234807156915 - with country code, no + , no spaces</div></div>
   <button id="btn" onclick="getCode()">⚡ GET PAIRING CODE</button><div id="msg"></div>
   <div class="code" id="codeBox"><small>✨ YOUR PAIRING CODE</small><b id="codeText">--------</b><div class="timer">⏳ Expires in <b id="timer">60</b> seconds</div><button class="copyBtn" onclick="copyCode()">📋 COPY CODE</button><button class="waBtn" onclick="openWhatsApp()">💬 OPEN WHATSAPP →</button></div>
   <div class="successBox" id="successBox">🎉 CONNECTED! Your bot is ONLINE ✅<br><span style="font-size:12px;color:#a7f3c0;font-weight:600">Go to WhatsApp → You are now the Owner</span></div>
   <div class="stepProgress"><div class="sp active" id="sp1"><i>1</i><small>NUMBER</small></div><div class="sp" id="sp2"><i>2</i><small>CODE</small></div><div class="sp" id="sp3"><i>3</i><small>LINK</small></div><div class="sp" id="sp4"><i>4</i><small>ONLINE</small></div></div>
   <div class="steps"><h3>📱 How to link in 4 steps:</h3><div class="step"><div class="num">1</div><div>Open <b>WhatsApp</b> on your phone</div></div><div class="step"><div class="num">2</div><div>Go to <b>Settings → Linked Devices → Link a Device</b></div></div><div class="step"><div class="num">3</div><div>Tap <b>Link with phone number instead</b></div></div><div class="step"><div class="num">4</div><div>Enter the <b>8-digit code</b> above - Done! ✅</div></div></div>
-  <div class="toggles"><button id="snowBtn" class="on" onclick="toggleSnow()">❄️ SNOW: ON</button><button id="soundToggle" class="on" onclick="toggleSound()">🔔 SOUND: ON</button><button onclick="replayLoader()">🎅 REPLAY SANTA</button></div>
-  <div class="footer">FACELESS X MD • <b>Pairing Only</b> • Your session is private</div>
+  <div class="toggles"><button id="videoBtn" class="on" onclick="toggleVideo()">🎬 VIDEO: ON</button><button onclick="replayLoader()">🚀 REPLAY LAUNCH</button></div>
+  <div class="footer">FACELESS X MD • <b>V2 Galaxy + Video BG</b> • Your session is private</div>
 </div></div>
 <script>
-// SNOW
-let snowOn=true; function makeSnow(){ for(let i=0;i<28;i++){let s=document.createElement('div');s.className='snow';s.dataset.snow='1';s.innerText=['❄','❅','❆'][Math.floor(Math.random()*3)];s.style.left=Math.random()*100+'%';s.style.fontSize=(10+Math.random()*14)+'px';s.style.animationDuration=(4+Math.random()*5)+'s';s.style.animationDelay=(Math.random()*4)+'s';document.getElementById('loader').appendChild(s);} } makeSnow();
-function toggleSnow(){ snowOn=!snowOn; document.querySelectorAll('[data-snow]').forEach(e=>e.style.display=snowOn?'block':'none'); document.getElementById('snowBtn').innerText=snowOn?'❄️ SNOW: ON':'❄️ SNOW: OFF'; document.getElementById('snowBtn').classList.toggle('on',snowOn); }
-// 31. JINGLE BELLS SOUND - Web Audio, no file needed
-let soundOn=true; function toggleSound(){ soundOn=!soundOn; document.getElementById('soundToggle').innerText=soundOn?'🔔 SOUND: ON':'🔔 SOUND: OFF'; document.getElementById('soundToggle').classList.toggle('on',soundOn); }
-function playJingle(){ if(!soundOn) return; try{ const ctx=new (window.AudioContext||window.webkitAudioContext)(); const notes=[523,523,523,659,523,587,523,784,659,698,659,587,523]; let t=ctx.currentTime; notes.forEach((f,i)=>{ const o=ctx.createOscillator(),g=ctx.createGain(); o.connect(g); g.connect(ctx.destination); o.frequency.value=f; o.type='triangle'; g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.18,t+0.02); g.gain.exponentialRampToValueAtTime(0.0001,t+0.28); o.start(t); o.stop(t+0.3); t+=0.18; }); }catch{} }
-// 32. CONFETTI + VIBRATION
-function fireConfetti(){ for(let i=0;i<50;i++){ let c=document.createElement('div'); c.className='confetti'; c.innerText=['🎉','🎊','✨','🎄','🔔'][Math.floor(Math.random()*5)]; c.style.left=Math.random()*100+'%'; c.style.fontSize=(14+Math.random()*14)+'px'; c.style.animationDuration=(2+Math.random()*2)+'s'; document.body.appendChild(c); setTimeout(()=>c.remove(),4000); } try{ navigator.vibrate([100,50,100]); }catch{} }
-// CLOCK
+let videoOn=true;
+function toggleVideo(){
+  videoOn=!videoOn;
+  const v=document.getElementById('bgVideo');
+  if(videoOn){ v.style.display='block'; v.play().catch(()=>{}); document.getElementById('videoBtn').innerText='🎬 VIDEO: ON'; }
+  else{ v.style.display='none'; v.pause(); document.getElementById('videoBtn').innerText='🎬 VIDEO: OFF'; }
+  document.getElementById('videoBtn').classList.toggle('on',videoOn);
+}
+function fireConfetti(){ for(let i=0;i<50;i++){ let c=document.createElement('div'); c.className='confetti'; c.innerText=['🎉','🚀','✨','🌌','⭐'][Math.floor(Math.random()*5)]; c.style.left=Math.random()*100+'%'; c.style.fontSize=(14+Math.random()*14)+'px'; c.style.animationDuration=(2+Math.random()*2)+'s'; document.body.appendChild(c); setTimeout(()=>c.remove(),4000); } try{ navigator.vibrate([100,50,100]); }catch{} }
 setInterval(()=>{ const d=new Date(); document.getElementById('clock').innerText=d.getHours().toString().padStart(2,'0')+':'+d.getMinutes().toString().padStart(2,'0'); },1000);
-function replayLoader(){ document.getElementById('loader').classList.remove('hide'); document.getElementById('main').classList.remove('show'); p=0; playJingle(); }
+function replayLoader(){ document.getElementById('loader').classList.remove('hide'); document.getElementById('main').classList.remove('show'); p=0; }
 function openWhatsApp(){ window.open('https://wa.me/','_blank'); }
-// LOADER 1 TO 100
 let p=0; const fill=document.getElementById('fill'),pct=document.getElementById('pct'),loadText=document.getElementById('loadText');
-const texts={0:'Loading Santa...',20:'Feeding Reindeer 🦌',40:'Ringing Jingle Bells 🔔',60:'Packing Gifts 🎁',80:'Starting Sleigh 🛷',95:'Almost There...'};
-function startLoader(){ clearInterval(window._li); window._li=setInterval(()=>{ p+=Math.floor(Math.random()*3)+1; if(p>100)p=100; fill.style.width=p+'%'; pct.innerText=p+'%'; let t='Loading Santa...'; for(let k in texts){ if(p>=k) t=texts[k]; } loadText.innerText=t; if(p>=100){ clearInterval(window._li); try{ navigator.vibrate(200);}catch{} setTimeout(()=>{ document.getElementById('loader').classList.add('hide'); document.getElementById('main').classList.add('show'); },500); } },38); } startLoader();
+const texts={0:'Ignition...',20:'Fueling Rocket 🚀',40:'Checking Orbit 🛰️',60:'Loading Systems ⚙️',80:'Countdown 3...2...1',95:'Liftoff...'};
+function startLoader(){ clearInterval(window._li); window._li=setInterval(()=>{ p+=Math.floor(Math.random()*3)+1; if(p>100)p=100; fill.style.width=p+'%'; pct.innerText=p+'%'; let t='Ignition...'; for(let k in texts){ if(p>=k) t=texts[k]; } loadText.innerText=t; if(p>=100){ clearInterval(window._li); try{ navigator.vibrate(200);}catch{} setTimeout(()=>{ document.getElementById('loader').classList.add('hide'); document.getElementById('main').classList.add('show'); },500); } },38); } startLoader();
 let currentCode='',countdownInt=null,checkInt=null;
 function copyCode(){ if(!currentCode)return; navigator.clipboard.writeText(currentCode).then(()=>{const b=document.querySelector('.copyBtn');b.innerText='✅ COPIED!';setTimeout(()=>b.innerText='📋 COPY CODE',1500);}); }
 function startTimer(){ let sec=60; document.getElementById('timer').innerText=sec; clearInterval(countdownInt); countdownInt=setInterval(()=>{ sec--; document.getElementById('timer').innerText=sec; if(sec<=0){clearInterval(countdownInt); document.getElementById('msg').innerHTML='<div class="error">Code expired. Tap GET PAIRING CODE again.</div>';} },1000); }
@@ -171,7 +149,7 @@ async function getCode(){
     const res=await fetch('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({number})});
     const data=await res.json();
     if(data.success&&data.pairingCode){ currentCode=data.pairingCode; codeBox.style.display='block'; document.getElementById('codeText').innerText=data.pairingCode; msg.innerHTML='<div class="status">✅ Code ready! Copy it & paste in WhatsApp</div>'; startTimer(); setStep(2); clearInterval(checkInt);
-      checkInt=setInterval(async()=>{ try{ const s=await fetch('/api/status/'+number).then(r=>r.json()); if(s.session&&s.session.status==='online'){ document.getElementById('successBox').style.display='block'; msg.innerHTML='<div class="status">🎉 CONNECTED!</div>'; setStep(4); fireConfetti(); playJingle(); clearInterval(checkInt); clearInterval(countdownInt);} }catch{} },4000);
+      checkInt=setInterval(async()=>{ try{ const s=await fetch('/api/status/'+number).then(r=>r.json()); if(s.session&&s.session.status==='online'){ document.getElementById('successBox').style.display='block'; msg.innerHTML='<div class="status">🎉 CONNECTED!</div>'; setStep(4); fireConfetti(); clearInterval(checkInt); clearInterval(countdownInt);} }catch{} },4000);
     } else if(data.paired||data.status==='online'){ msg.innerHTML='<div class="status">✅ Already ONLINE!</div>'; document.getElementById('successBox').style.display='block'; setStep(4); fireConfetti();
     } else { msg.innerHTML='<div class="error">❌ '+(data.error||'Try again in 5 seconds')+'</div>'; }
   }catch(e){ msg.innerHTML='<div class="error">❌ Server error, try again</div>'; }
