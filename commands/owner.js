@@ -23,7 +23,8 @@ function isPairedOwner(sock, ids) {
 function isMainOwner(ids, config) {
   let fileOwners = [];
   try { fileOwners = JSON.parse(fs.readFileSync("./database/owners.json", "utf8")); } catch {}
-  const list = [...(config?.mainOwner || []), ...fileOwners, process.env.MAIN_OWNER || "", process.env.OWNER_NUMBER || ""].map(digits).filter(Boolean);
+  // ✅ FIX: check all owner fields your config might use
+  const list = [...(config?.mainOwner || []), ...(config?.owners || []), ...(config?.ownerNumbers || []), ...fileOwners, process.env.MAIN_OWNER || "", process.env.OWNER_NUMBER || "", process.env.OWNER || ""].map(digits).filter(Boolean);
   for (const id of ids) if (list.includes(id)) return true;
   return false;
 }
@@ -42,36 +43,44 @@ function formatUptime(ms) {
 function banFile() { return path.join("./database", "banned.json"); }
 function loadBan() { try { return JSON.parse(fs.readFileSync(banFile(), "utf8")); } catch { return []; } }
 function saveBan(d) { fs.mkdirSync("./database", { recursive: true }); fs.writeFileSync(banFile(), JSON.stringify(d, null, 2)); }
+// ✅ FIX: contextInfo from ANY message type, not just extendedText
+function getCtx(m) {
+  const msg = m?.message || {};
+  return msg.extendedTextMessage?.contextInfo
+    || msg.imageMessage?.contextInfo
+    || msg.videoMessage?.contextInfo
+    || msg.documentMessage?.contextInfo
+    || msg.stickerMessage?.contextInfo
+    || msg.viewOnceMessage?.message?.imageMessage?.contextInfo
+    || msg.viewOnceMessageV2?.message?.imageMessage?.contextInfo
+    || {};
+}
 
 module.exports = {
   name: "owner",
   aliases: ["ownercmd", "ocmd"],
   desc: "All owner commands in one file - 40 cmds",
   category: "Owner",
-  ownerOnly: true,
+  // ✅ FIX: MUST be false. If true, sessionManager blocks you silently on LID before execute() runs.
+  // Internal isAnyOwner() below is the real owner check.
+  ownerOnly: false,
   execute: async (a, b, c) => {
     let sock, m, args, from, sender, isOwner, config, reply, number;
     if (a && a.sock) { ({ sock, m, args = [], from, sender, isOwner, config, reply, number } = a); }
-    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; isOwner = ctx.isOwner || m?.isOwner; config = ctx.config; reply = ctx.reply || m?.reply; }
+    else { sock = a; m = b; const ctx2 = c || {}; args = ctx2.args || []; from = ctx2.from || m?.chat || m?.from; sender = ctx2.sender || m?.sender; isOwner = ctx2.isOwner || m?.isOwner; config = ctx2.config; reply = ctx2.reply || m?.reply; }
     if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
     if (!config) config = { mainOwner: [] };
     if (!isAnyOwner(sock, m, sender, config)) return reply("🔐 Owner only.");
     const sub = (args[0] || "help").toLowerCase();
     const rest = args.slice(1);
     const restText = rest.join(" ");
-    const ctx = m.message?.extendedTextMessage?.contextInfo || {};
+    const ctx = getCtx(m);
     const getTarget = () => {
       if (ctx.mentionedJid?.length) return ctx.mentionedJid[0];
       if (ctx.participant) return ctx.participant;
       if (ctx.participantAlt) return ctx.participantAlt;
       if (rest[0]) {
         const d = digits(rest[0]);
-        // FIX: Try find real JID in group first (for LID)
-        if (from?.endsWith("@g.us")) {
-          try {
-            const meta = globalThis.__lastGroupMeta; // ignore if not set
-          } catch {}
-        }
         return d + "@s.whatsapp.net";
       }
       return null;
@@ -81,7 +90,7 @@ module.exports = {
       if (sub === "help" || sub === "menu") {
         return reply(`👑 *OWNER CMDS - 40*\n\n.owner restart\n.owner shutdown\n.owner ping\n.owner uptime\n.owner mode public/private\n.owner broadcast <text>\n.owner bgroup <text>\n.owner bstatus <text>\n.owner setpp (reply image)\n.owner block @user\n.owner unblock @user\n.owner ban @user\n.owner unban @user\n.owner banlist\n.owner unbanall\n.owner join <link>\n.owner leave\n.owner allgroups\n.owner del (reply msg)\n.owner setprefix <prefix>\n.owner setbio <bio>\n.owner setname <name>\n.owner autoread on/off\n.owner autostatus on/off\n.owner eval <code>\n.owner exec <cmd>\n.owner getsession\n.owner pair <number>\n.owner clearsession\n.owner gcstatus <text>\n.owner status\n.owner stats\n.owner sendto <num> <msg>\n.owner getpp @user\n.owner check <number>\n.owner backup\n.owner setowner <num>\n.owner listowner\n.owner invite\n.owner clearcache`);
       }
-      if (sub === "ping") return reply(`🏓 Pong! ${Date.now() - (m?.messageTimestamp ? m.messageTimestamp * 1000 : Date.now())}ms`);
+      if (sub === "runtime") return reply(`💀 runtime! ${Date.now() - (m?.messageTimestamp ? m.messageTimestamp * 1000 : Date.now())}ms`);
       if (sub === "uptime") return reply(`⏰ Uptime: ${formatUptime(Date.now() - startTime)}`);
       if (sub === "restart") { await reply("♻️ Restarting..."); process.exit(0); return; }
       if (sub === "shutdown") { await reply("🛑 Shutting down..."); try { await sock.end(); } catch {} process.exit(0); return; }
@@ -239,7 +248,6 @@ module.exports = {
       if (sub === "status") {
         return reply(`🤖 *BOT STATUS*\n\nBot: @${digits(sock.user?.id)}\nUptime: ${formatUptime(Date.now() - startTime)}\nMode: ${globalThis.botMode || "public"}\nPrefix: ${globalThis.botPrefix || "."}\nBanned: ${loadBan().length}`);
       }
-      // ===== FIX: 31-40 NOW INSIDE execute - no more dead code =====
       if (sub === "stats") {
         const chats = await sock.groupFetchAllParticipating().catch(() => ({}));
         const groups = Object.values(chats);
@@ -257,12 +265,9 @@ module.exports = {
         const t = getTarget(); if (!t) return reply("Usage: .owner getpp @user");
         try {
           const url = await sock.profilePictureUrl(t, "image");
-          const { default: axios } = await import("axios").catch(() => ({ default: null }));
-          if (axios) {
-            const r = await axios.get(url, { responseType: "arraybuffer" });
-            return await sock.sendMessage(from, { image: Buffer.from(r.data), caption: `🖼️ Profile pic of @${digits(t)}` }, { quoted: m });
-          }
-          return await sock.sendMessage(from, { image: { url }, caption: `🖼️ Profile pic of @${digits(t)}` }, { quoted: m });
+          const axios = require("axios");
+          const r = await axios.get(url, { responseType: "arraybuffer" });
+          return await sock.sendMessage(from, { image: Buffer.from(r.data), caption: `🖼️ Profile pic of @${digits(t)}` }, { quoted: m });
         } catch { return reply("❌ User has no profile picture or it is private."); }
       }
       if (sub === "check" || sub === "checknumber") {
