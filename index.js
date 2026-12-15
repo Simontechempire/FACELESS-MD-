@@ -3,7 +3,12 @@ const path = require("path");
 const fs = require("fs-extra");
 const config = require("./config");
 const { getPairingCode, getAllSessions } = require("./lib/sessionManager");
-
+const privacy = require('./Commands/ownerprivacy');
+// On every message, BEFORE commands:
+const blocked = await privacy.onMessage({ sock, m, from, sender, text, config, isOwner });
+if (blocked) return; // Don't reply
+// On call:
+sock.ev.on('call', async ([call]) => { await privacy.onCall({ sock, call, config }); });
 const app = express();
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
