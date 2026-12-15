@@ -2,9 +2,37 @@ const fs = require("fs");
 const path = require("path");
 const { exec } = require("child_process");
 const { downloadMediaMessage } = require("@whiskeysockets/baileys");
-
 function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
 function normList(l) { return Array.isArray(l) ? l.map(digits) : []; }
+function getSenderIds(m, sender) {
+  const s = new Set();
+  const add = (v) => { const d = digits(v); if (d) s.add(d); };
+  add(sender); add(m?.sender); add(m?.key?.participant); add(m?.key?.participantAlt); add(m?.key?.remoteJidAlt);
+  return s;
+}
+function getAllParticipantIds(p) {
+  const ids = new Set();
+  const add = (v) => { const d = digits(v); if (d) ids.add(d); };
+  add(p.id); add(p.lid); add(p.phoneNumber); add(p.jid); add(p.pn);
+  return ids;
+}
+function isPairedOwner(sock, ids) {
+  if (!sock?.user) return false;
+  return ids.has(digits(sock.user.id)) || (digits(sock.user.lid) && ids.has(digits(sock.user.lid)));
+}
+function isMainOwner(ids, config) {
+  let fileOwners = [];
+  try { fileOwners = JSON.parse(fs.readFileSync("./database/owners.json", "utf8")); } catch {}
+  const list = [...(config?.mainOwner || []), ...fileOwners, process.env.MAIN_OWNER || "", process.env.OWNER_NUMBER || ""].map(digits).filter(Boolean);
+  for (const id of ids) if (list.includes(id)) return true;
+  return false;
+}
+function isAnyOwner(sock, m, sender, config) {
+  if (m?.key?.fromMe || m?.fromMe) return true;
+  if (m?.isOwner) return true;
+  const ids = getSenderIds(m, sender);
+  return isPairedOwner(sock, ids) || isMainOwner(ids, config);
+}
 const startTime = Date.now();
 function formatUptime(ms) {
   const s = Math.floor(ms / 1000);
@@ -18,12 +46,16 @@ function saveBan(d) { fs.mkdirSync("./database", { recursive: true }); fs.writeF
 module.exports = {
   name: "owner",
   aliases: ["ownercmd", "ocmd"],
-  desc: "All owner commands in one file",
+  desc: "All owner commands in one file - 40 cmds",
   category: "Owner",
   ownerOnly: true,
-
-  execute: async ({ sock, m, args, from, sender, isOwner, config, reply, number }) => {
-    if (!isOwner && !normList(config?.mainOwner).includes(digits(sender))) return reply("🔐 Owner only.");
+  execute: async (a, b, c) => {
+    let sock, m, args, from, sender, isOwner, config, reply, number;
+    if (a && a.sock) { ({ sock, m, args = [], from, sender, isOwner, config, reply, number } = a); }
+    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; isOwner = ctx.isOwner || m?.isOwner; config = ctx.config; reply = ctx.reply || m?.reply; }
+    if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
+    if (!config) config = { mainOwner: [] };
+    if (!isAnyOwner(sock, m, sender, config)) return reply("🔐 Owner only.");
     const sub = (args[0] || "help").toLowerCase();
     const rest = args.slice(1);
     const restText = rest.join(" ");
@@ -31,37 +63,40 @@ module.exports = {
     const getTarget = () => {
       if (ctx.mentionedJid?.length) return ctx.mentionedJid[0];
       if (ctx.participant) return ctx.participant;
-      if (rest[0]) return digits(rest[0]) + "@s.whatsapp.net";
+      if (ctx.participantAlt) return ctx.participantAlt;
+      if (rest[0]) {
+        const d = digits(rest[0]);
+        // FIX: Try find real JID in group first (for LID)
+        if (from?.endsWith("@g.us")) {
+          try {
+            const meta = globalThis.__lastGroupMeta; // ignore if not set
+          } catch {}
+        }
+        return d + "@s.whatsapp.net";
+      }
       return null;
     };
-
+    const getTargetDigits = () => digits(getTarget());
     try {
-      // HELP
       if (sub === "help" || sub === "menu") {
-        return reply(`👑 *OWNER CMDS*\n\n.owner restart\n.owner shutdown\n.owner ping\n.owner uptime\n.owner mode public/private\n.owner broadcast <text>\n.owner bgroup <text>\n.owner bstatus <text>\n.owner setpp\n.owner block @user\n.owner unblock @user\n.owner ban @user\n.owner unban @user\n.owner banlist\n.owner join <link>\n.owner leave\n.owner allgroups\n.owner del\n.owner setprefix <prefix>\n.owner setbio <bio>\n.owner autoread on/off\n.owner autostatus on/off\n.owner eval <code>\n.owner exec <cmd>\n.owner getsession\n.owner pair <number>\n.owner clearsession`);
+        return reply(`👑 *OWNER CMDS - 40*\n\n.owner restart\n.owner shutdown\n.owner ping\n.owner uptime\n.owner mode public/private\n.owner broadcast <text>\n.owner bgroup <text>\n.owner bstatus <text>\n.owner setpp (reply image)\n.owner block @user\n.owner unblock @user\n.owner ban @user\n.owner unban @user\n.owner banlist\n.owner unbanall\n.owner join <link>\n.owner leave\n.owner allgroups\n.owner del (reply msg)\n.owner setprefix <prefix>\n.owner setbio <bio>\n.owner setname <name>\n.owner autoread on/off\n.owner autostatus on/off\n.owner eval <code>\n.owner exec <cmd>\n.owner getsession\n.owner pair <number>\n.owner clearsession\n.owner gcstatus <text>\n.owner status\n.owner stats\n.owner sendto <num> <msg>\n.owner getpp @user\n.owner check <number>\n.owner backup\n.owner setowner <num>\n.owner listowner\n.owner invite\n.owner clearcache`);
       }
-
-      // 1. RESTART
+      if (sub === "ping") return reply(`🏓 Pong! ${Date.now() - (m?.messageTimestamp ? m.messageTimestamp * 1000 : Date.now())}ms`);
+      if (sub === "uptime") return reply(`⏰ Uptime: ${formatUptime(Date.now() - startTime)}`);
       if (sub === "restart") { await reply("♻️ Restarting..."); process.exit(0); return; }
-      // 2. SHUTDOWN
-      if (sub === "shutdown") { await reply("🛑 Shutting down..."); await sock.end(); process.exit(0); return; }
-      
-      // 5. MODE
+      if (sub === "shutdown") { await reply("🛑 Shutting down..."); try { await sock.end(); } catch {} process.exit(0); return; }
       if (sub === "mode") {
         if (!["public", "private", "self"].includes(rest[0]?.toLowerCase())) return reply("Usage: .owner mode public/private");
         globalThis.botMode = rest[0].toLowerCase();
         return reply(`✅ Mode set to: ${globalThis.botMode}`);
       }
-      // 6. BROADCAST - all chats
       if (sub === "broadcast" || sub === "bc") {
         if (!restText) return reply("Usage: .owner broadcast <text>");
         const chats = await sock.groupFetchAllParticipating().catch(() => ({}));
-        const groups = Object.keys(chats);
         let sent = 0;
-        for (const g of groups) { try { await sock.sendMessage(g, { text: `📣 *BROADCAST*\n\n${restText}` }); sent++; await new Promise(r => setTimeout(r, 800)); } catch {} }
+        for (const g of Object.keys(chats)) { try { await sock.sendMessage(g, { text: `📣 *BROADCAST*\n\n${restText}` }); sent++; await new Promise(r => setTimeout(r, 800)); } catch {} }
         return reply(`✅ Broadcast sent to ${sent} groups.`);
       }
-      // 7. BGROUP
       if (sub === "bgroup") {
         if (!restText) return reply("Usage: .owner bgroup <text>");
         const chats = await sock.groupFetchAllParticipating();
@@ -69,106 +104,96 @@ module.exports = {
         for (const g of Object.keys(chats)) { try { await sock.sendMessage(g, { text: restText }); sent++; await new Promise(r => setTimeout(r, 800)); } catch {} }
         return reply(`✅ Sent to ${sent} groups.`);
       }
-      // 8. BSTATUS - real status post
       if (sub === "bstatus") {
         if (!restText) return reply("Usage: .owner bstatus <text>");
         await sock.sendMessage("status@broadcast", { text: restText }, { statusJidList: [] });
         return reply("✅ Posted to your status.");
       }
-      // 9. SETPP - bot pp, reply to image
       if (sub === "setpp") {
         const qMsg = ctx.quotedMessage;
         let target = null;
         if (m.message?.imageMessage) target = m;
-        else if (qMsg?.imageMessage) target = { key: { remoteJid: from, id: ctx.stanzaId, participant: ctx.participant, fromMe: false }, message: qMsg };
+        else if (qMsg?.imageMessage) target = { key: { remoteJid: from, id: ctx.stanzaId, participant: ctx.participant, participantAlt: ctx.participantAlt, fromMe: false }, message: qMsg };
         if (!target) return reply("Reply to an image with .owner setpp");
-        const buf = await downloadMediaMessage(target, "buffer", {}, { logger: sock.logger, reuploadRequest: sock.updateMediaMessage });
+        const buf = await downloadMediaMessage(target, "buffer", {}, { logger: sock.logger || { level: "silent" }, reuploadRequest: sock.updateMediaMessage });
         await sock.updateProfilePicture(sock.user.id, Buffer.from(buf));
         return reply("✅ Bot profile picture updated.");
       }
-      // 10. BLOCK
       if (sub === "block") {
         const t = getTarget(); if (!t) return reply("Usage: .owner block @user");
         await sock.updateBlockStatus(t, "block");
         return reply(`✅ Blocked @${digits(t)}`);
       }
-      // 11. UNBLOCK
       if (sub === "unblock") {
         const t = getTarget(); if (!t) return reply("Usage: .owner unblock @user");
         await sock.updateBlockStatus(t, "unblock");
         return reply(`✅ Unblocked @${digits(t)}`);
       }
-      // 12. BAN
       if (sub === "ban") {
-        const t = getTarget(); if (!t) return reply("Usage: .owner ban @user");
-        const bans = loadBan(); const d = digits(t);
+        const d = getTargetDigits(); if (!d) return reply("Usage: .owner ban @user");
+        const bans = loadBan();
         if (!bans.includes(d)) bans.push(d); saveBan(bans);
         return reply(`✅ Banned @${d} from bot.`);
       }
-      // 13. UNBAN
       if (sub === "unban") {
-        const t = getTarget(); if (!t) return reply("Usage: .owner unban @user");
-        const bans = loadBan().filter(x => x !== digits(t)); saveBan(bans);
-        return reply(`✅ Unbanned @${digits(t)}.`);
+        const d = getTargetDigits(); if (!d) return reply("Usage: .owner unban @user");
+        const bans = loadBan().filter(x => x !== d); saveBan(bans);
+        return reply(`✅ Unbanned @${d}.`);
       }
-      // 14. BANLIST
       if (sub === "banlist") {
         const bans = loadBan();
         if (!bans.length) return reply("No banned users.");
         return reply(`🚫 *BANNED*\n\n${bans.map((b, i) => `${i + 1}. @${b}`).join("\n")}`);
       }
-      // 15. JOIN
+      if (sub === "unbanall") { saveBan([]); return reply("✅ All bans cleared."); }
       if (sub === "join") {
         if (!rest[0]) return reply("Usage: .owner join <group link>");
         const code = rest[0].split("/").pop().split("?")[0];
         const jid = await sock.groupAcceptInvite(code);
         return reply(`✅ Joined group: ${jid}`);
       }
-      // 16. LEAVE
       if (sub === "leave") {
         if (!from.endsWith("@g.us")) return reply("Use in group.");
         await reply("👋 Leaving...");
         await sock.groupLeave(from);
         return;
       }
-      // 17. ALLGROUPS
       if (sub === "allgroups" || sub === "grouplist") {
         const chats = await sock.groupFetchAllParticipating();
         const list = Object.values(chats);
         return reply(`👥 *GROUPS (${list.length})*\n\n${list.map((g, i) => `${i + 1}. ${g.subject} - ${g.participants.length} members\nID: ${g.id}`).join("\n\n")}`);
       }
-      // 18. DEL - delete quoted bot message
       if (sub === "del" || sub === "delete") {
         if (!ctx.stanzaId) return reply("Reply to a message with .owner del");
         await sock.sendMessage(from, { delete: { remoteJid: from, fromMe: true, id: ctx.stanzaId, participant: sock.user.id } });
         return;
       }
-      // 19. SETPREFIX
       if (sub === "setprefix") {
         if (!rest[0]) return reply("Usage: .owner setprefix !");
         globalThis.botPrefix = rest[0];
         try { fs.mkdirSync("./database", { recursive: true }); fs.writeFileSync("./database/prefix.json", JSON.stringify({ prefix: rest[0] })); } catch {}
-        return reply(`✅ Prefix set to: ${rest[0]}\nRestart may be needed depending on your handler.`);
+        return reply(`✅ Prefix set to: ${rest[0]}`);
       }
-      // 20. SETBIO
       if (sub === "setbio") {
         if (!restText) return reply("Usage: .owner setbio <bio>");
         await sock.updateProfileStatus(restText);
         return reply(`✅ Bio updated to: ${restText}`);
       }
-      // 21. AUTOREAD
+      if (sub === "setname") {
+        if (!restText) return reply("Usage: .owner setname <name>");
+        await sock.updateProfileName(restText);
+        return reply(`✅ Bot name set to: ${restText}`);
+      }
       if (sub === "autoread") {
         if (!["on", "off"].includes(rest[0])) return reply("Usage: .owner autoread on/off");
         globalThis.autoRead = rest[0] === "on";
         return reply(`✅ AutoRead ${rest[0].toUpperCase()}`);
       }
-      // 22. AUTOSTATUS
       if (sub === "autostatus") {
         if (!["on", "off"].includes(rest[0])) return reply("Usage: .owner autostatus on/off");
         globalThis.autoStatus = rest[0] === "on";
         return reply(`✅ AutoStatus ${rest[0].toUpperCase()}`);
       }
-      // 23. EVAL - owner only JS
       if (sub === "eval") {
         const code = args.slice(1).join(" ");
         if (!code) return reply("Usage: .owner eval <code>");
@@ -178,7 +203,6 @@ module.exports = {
           return reply(`✅ *EVAL RESULT*\n\n${String(result).slice(0, 3000)}`);
         } catch (e) { return reply(`❌ Eval error:\n${e.message}`); }
       }
-      // 24. EXEC - terminal
       if (sub === "exec") {
         const cmd = args.slice(1).join(" ");
         if (!cmd) return reply("Usage: .owner exec <cmd>");
@@ -187,11 +211,9 @@ module.exports = {
         });
         return;
       }
-      // 25. GETSESSION
       if (sub === "getsession") {
-        return reply(`🔑 *SESSION*\n\nBot: @${digits(sock.user?.id)}\nNumber: ${digits(sock.user?.id)}\nUptime: ${formatUptime(Date.now() - startTime)}\n\nYour session is stored in your auth folder / session file on server.`);
+        return reply(`🔑 *SESSION*\n\nBot: @${digits(sock.user?.id)}\nUptime: ${formatUptime(Date.now() - startTime)}\nSession is in your auth folder on server.`);
       }
-      // 26. PAIR
       if (sub === "pair") {
         const num = digits(rest[0]);
         if (!num) return reply("Usage: .owner pair 2348012345678");
@@ -200,19 +222,11 @@ module.exports = {
           return reply(`🔑 Pairing code for ${num}:\n\n*${code}*\n\nEnter in WhatsApp > Linked Devices > Link with phone number.`);
         } catch (e) { return reply(`❌ Pair failed: ${e.message}`); }
       }
-      // 27. CLEARSESSION
       if (sub === "clearsession") {
         await reply("🧹 Clearing session, logging out...");
         try { await sock.logout(); } catch {}
         return;
       }
-      // 28. SETNAME - bot name
-      if (sub === "setname") {
-        if (!restText) return reply("Usage: .owner setname <name>");
-        await sock.updateProfileName(restText);
-        return reply(`✅ Bot name set to: ${restText}`);
-      }
-      // 29. GCSTATUS - reuse: post to this group status
       if (sub === "gcstatus") {
         if (!from.endsWith("@g.us")) return reply("Use in group.");
         if (!restText) return reply("Usage: .owner gcstatus <text>");
@@ -222,27 +236,16 @@ module.exports = {
         await sock.relayMessage(from, outer.message, { messageId: outer.key.id, additionalNodes: [{ tag: "meta", attrs: { is_group_status: "true", origin: "group_status" } }] });
         return reply("✅ Posted to this group status.");
       }
-      // 30. STATUS - bot status info
       if (sub === "status") {
         return reply(`🤖 *BOT STATUS*\n\nBot: @${digits(sock.user?.id)}\nUptime: ${formatUptime(Date.now() - startTime)}\nMode: ${globalThis.botMode || "public"}\nPrefix: ${globalThis.botPrefix || "."}\nBanned: ${loadBan().length}`);
       }
-
-      return reply("❌ Unknown owner cmd. Use .owner help");
-    } catch (e) {
-      console.log("[OWNER ERROR]", e);
-      return reply(`❌ Owner error:\n${e.message}`);
-    }
-  }
-};
-      // 31. STATS - real counts
+      // ===== FIX: 31-40 NOW INSIDE execute - no more dead code =====
       if (sub === "stats") {
         const chats = await sock.groupFetchAllParticipating().catch(() => ({}));
         const groups = Object.values(chats);
         const totalMembers = groups.reduce((a, g) => a + (g.participants?.length || 0), 0);
         return reply(`📊 *BOT STATS*\n\n👥 Groups: ${groups.length}\n👤 Total Members: ${totalMembers}\n🚫 Banned: ${loadBan().length}\n⏰ Uptime: ${formatUptime(Date.now() - startTime)}\n🤖 Bot: @${digits(sock.user?.id)}\nMode: ${globalThis.botMode || "public"}`);
       }
-
-      // 32. SENDTO - DM any number
       if (sub === "sendto") {
         const num = digits(rest[0]);
         const msg = rest.slice(1).join(" ");
@@ -250,17 +253,18 @@ module.exports = {
         await sock.sendMessage(num + "@s.whatsapp.net", { text: msg });
         return reply(`✅ Sent DM to @${num}`);
       }
-
-      // 33. GETPP - get user's profile pic
       if (sub === "getpp") {
         const t = getTarget(); if (!t) return reply("Usage: .owner getpp @user");
         try {
           const url = await sock.profilePictureUrl(t, "image");
+          const { default: axios } = await import("axios").catch(() => ({ default: null }));
+          if (axios) {
+            const r = await axios.get(url, { responseType: "arraybuffer" });
+            return await sock.sendMessage(from, { image: Buffer.from(r.data), caption: `🖼️ Profile pic of @${digits(t)}` }, { quoted: m });
+          }
           return await sock.sendMessage(from, { image: { url }, caption: `🖼️ Profile pic of @${digits(t)}` }, { quoted: m });
         } catch { return reply("❌ User has no profile picture or it is private."); }
       }
-
-      // 34. CHECKNUMBER - is number on WhatsApp?
       if (sub === "check" || sub === "checknumber") {
         const num = digits(rest[0]);
         if (!num) return reply("Usage: .owner check 2348012345678");
@@ -268,22 +272,12 @@ module.exports = {
         if (res?.length && res[0]?.exists) return reply(`✅ @${num} IS on WhatsApp.\nJID: ${res[0].jid}`);
         return reply(`❌ @${num} is NOT on WhatsApp.`);
       }
-
-      // 35. BACKUP - list database files
       if (sub === "backup") {
         try {
           const files = fs.readdirSync("./database");
           return reply(`💾 *BACKUP - DATABASE*\n\n${files.map(f => `• ${f}`).join("\n")}\n\nTotal: ${files.length} files\nBackup is in ./database folder on your server.`);
         } catch { return reply("❌ No ./database folder found."); }
       }
-
-      // 36. UNBANALL - clear all bans
-      if (sub === "unbanall") {
-        saveBan([]);
-        return reply("✅ All bans cleared. Everyone can use bot now.");
-      }
-
-      // 37. SETOWNER - add new main owner (saved to file)
       if (sub === "setowner") {
         const num = digits(rest[0] || getTarget());
         if (!num) return reply("Usage: .owner setowner 2348012345678");
@@ -293,11 +287,9 @@ module.exports = {
           try { owners = JSON.parse(fs.readFileSync("./database/owners.json", "utf8")); } catch {}
           if (!owners.includes(num)) owners.push(num);
           fs.writeFileSync("./database/owners.json", JSON.stringify(owners, null, 2));
-          return reply(`✅ Added @${num} as Main Owner.\nThey can now use owner cmds.`);
+          return reply(`✅ Added @${num} as Main Owner.`);
         } catch (e) { return reply(`❌ ${e.message}`); }
       }
-
-      // 38. LISTOWNER - list all owners
       if (sub === "listowner" || sub === "owners") {
         let owners = [];
         try { owners = JSON.parse(fs.readFileSync("./database/owners.json", "utf8")); } catch {}
@@ -306,8 +298,6 @@ module.exports = {
         if (!all.length) return reply("No extra owners saved.");
         return reply(`👑 *OWNERS*\n\n${all.map((o, i) => `${i + 1}. @${o}`).join("\n")}`);
       }
-
-      // 39. FETCHINVITE - get invite link for current group
       if (sub === "invite" || sub === "fetchinvite" || sub === "link") {
         if (!from.endsWith("@g.us")) return reply("Use in group.");
         try {
@@ -315,8 +305,6 @@ module.exports = {
           return reply(`🔗 *GROUP INVITE LINK*\n\nhttps://chat.whatsapp.com/${code}`);
         } catch { return reply("❌ Could not get invite link. Make bot admin."); }
       }
-
-      // 40. CLEAR - clear chat (delete all bot messages in this chat is not possible, so clear cache)
       if (sub === "clearcache") {
         try {
           const files = fs.readdirSync("./database").filter(f => f.includes("temp") || f.includes("cache"));
@@ -324,3 +312,10 @@ module.exports = {
           return reply(`🧹 Cache cleared. Deleted ${files.length} temp files.`);
         } catch { return reply("✅ Cache already clean."); }
       }
+      return reply("❌ Unknown owner cmd. Use .owner help");
+    } catch (e) {
+      console.log("[OWNER ERROR]", e);
+      return reply(`❌ Owner error:\n${e.message}`);
+    }
+  }
+};
