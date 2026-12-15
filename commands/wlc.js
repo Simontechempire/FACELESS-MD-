@@ -15,7 +15,6 @@ function getAllParticipantIds(p) {
 async function sendWelcome(sock, chat, jid) {
   try {
     const metadata = await sock.groupMetadata(chat);
-    // ✅ NO botAdmin check - send everywhere, admin + non-admin
     const user = digits(jid);
     const userP = metadata.participants.find(p => getAllParticipantIds(p).has(user));
     const userJid = userP?.id || jid;
@@ -50,35 +49,66 @@ async function sendWelcome(sock, chat, jid) {
         mimetype: "video/mp4"
       });
     } catch (e) {
-      console.log("[WELCOME VIDEO FAIL]", e.message);
+      console.log("[WLC VIDEO FAIL]", e.message);
       await sock.sendMessage(chat, { text: caption, mentions: [userJid] });
     }
-  } catch (e) { console.log("[WELCOME ERROR]", e.message); }
+  } catch (e) { console.log("[WLC ERROR]", e.message); }
+}
+
+async function onGroupUpdate(sock, update) {
+  if (update.action !== "add") return;
+  const chat = update.id;
+  if (!chat || !chat.endsWith("@g.us")) return;
+  for (const jid of update.participants) {
+    if (digits(jid) === digits(sock.user?.id) || digits(jid) === digits(sock.user?.lid)) continue;
+    await new Promise(r => setTimeout(r, 1000));
+    await sendWelcome(sock, chat, jid);
+  }
+}
+
+// ✅ SELF-ATTACH - no sessionManager edit needed
+function attach(sock) {
+  if (!sock || sock._wlcAttached) return;
+  sock._wlcAttached = true;
+  sock.ev.on("group-participants.update", async (update) => {
+    try { await onGroupUpdate(sock, update); } catch (e) { console.log("[WLC EV]", e.message); }
+  });
+  console.log("[WLC] Listener attached ✅");
 }
 
 module.exports = {
-  name: "welcome",
-  aliases: ["wel"],
+  name: "wlc",
+  aliases: ["welcome", "wel"],
   desc: "Auto welcome - always ON, everywhere",
   category: "Group",
   ownerOnly: false,
 
-  // ✅ ONLY METHOD - auto on join, nothing else
-  onGroupUpdate: async (sock, update) => {
-    if (update.action !== "add") return;
-    const chat = update.id;
-    if (!chat || !chat.endsWith("@g.us")) return;
-    for (const jid of update.participants) {
-      if (digits(jid) === digits(sock.user?.id) || digits(jid) === digits(sock.user?.lid)) continue;
-      await sendWelcome(sock, chat, jid);
-    }
+  attachEngine: attach,
+
+  // ✅ THIS IS HOW IT LOADS WITH NO sessionManager EDIT
+  // sessionManager already calls onMessage for EVERY message.
+  // First message = attach listener, then joins work after that.
+  onMessage: async ({ sock, m, from }) => {
+    try {
+      attach(sock);
+
+      // Also catch join via stub message if it comes as a message
+      if (m && from && String(from).endsWith("@g.us")) {
+        const stub = m.messageStubType;
+        // 27 = GROUP_PARTICIPANT_ADD, 28 = GROUP_PARTICIPANT_REMOVE (Baileys stub)
+        if (stub === 27 || stub === "GROUP_PARTICIPANT_ADD") {
+          const params = m.messageStubParameters || [];
+          for (const jid of params) {
+            if (digits(jid) === digits(sock.user?.id)) continue;
+            await sendWelcome(sock, from, jid);
+          }
+        }
+      }
+    } catch {}
   },
 
-  onMessage: async (sock, update) => {
-    if (update?.action) await module.exports.onGroupUpdate(sock, update);
-  },
+  onGroupUpdate,
 
-  // ✅ .welcome typed alone = info only. NO @user, NO manual send, NO on/off
   execute: async (a, b, c) => {
     let sock, m, args, from, reply;
     if (a && a.sock) { ({ sock, m, args = [], from, reply } = a); }
@@ -86,12 +116,11 @@ module.exports = {
     if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
     const chat = from;
     if (!chat || !chat.endsWith("@g.us")) return reply("❌ Groups only.\nWelcome na auto - e go send by itself when person join.");
-    // ❌ REMOVED: .welcome @user, mentionedJid, participant, args[0] lookup, sendWelcome manual test
     return reply(
       `🎉 *WELCOME - AUTO*\n\n` +
       `✅ Always ON\n` +
-      `✅ No .welcome on / off\n` +
-      `✅ No .welcome @user\n` +
+      `✅ No .wlc on / off\n` +
+      `✅ No .wlc @user\n` +
       `✅ Go send to EVERY group - admin or non-admin\n` +
       `✅ Go send immediately person join`
     );
