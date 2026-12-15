@@ -5,6 +5,16 @@ const config = require("./config");
 const { getPairingCode, getAllSessions } = require("./lib/sessionManager");
 const privacy = require('./Commands/ownerprivacy');
 // On every message, BEFORE commands:
+const mode = require('./Commands/mode');
+// BEFORE running any command:
+if (!mode.canUse(sock, m, sender, from, config, isOwner)) {
+  // Private: ignore non-owner. Modest: ignore DM
+  return;
+}
+// For modest: block fun/NSFW
+if ((globalThis.botMode === "modest" || mode.load(digits(sock.user.id)).mode === "modest") && mode.isBlockedInModest(cmd.category, cmd.name)) {
+  return reply("🤲 Modest mode: This command is disabled.");
+}
 const blocked = await privacy.onMessage({ sock, m, from, sender, text, config, isOwner });
 if (blocked) return; // Don't reply
 // On call:
