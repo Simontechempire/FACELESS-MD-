@@ -1,16 +1,41 @@
-const fs = require("fs");
-const path = require("path");
-
-function digits(v) {
-  return String(v || "").split(":")[0].replace(/\D/g, "");
+function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
+function getAllParticipantIds(p) {
+  const ids = new Set();
+  const add = (v) => { const d = digits(v); if (d) ids.add(d); };
+  add(p.id); add(p.lid); add(p.phoneNumber); add(p.jid); add(p.pn);
+  if (p.id) add(String(p.id).split(":")[0].split("@")[0]);
+  if (p.lid) add(String(p.lid).split(":")[0].split("@")[0]);
+  return ids;
 }
-
+function getAllSenderIds(m, sender) {
+  const ids = new Set();
+  const add = (v) => { const d = digits(v); if (d) ids.add(d); };
+  add(sender); add(m?.sender); add(m?.key?.participant); add(m?.key?.participantAlt); add(m?.key?.remoteJidAlt);
+  return ids;
+}
+function isPairedOwner(sock, ids) {
+  if (!sock?.user) return false;
+  return ids.has(digits(sock.user.id)) || (digits(sock.user.lid) && ids.has(digits(sock.user.lid)));
+}
+function isMainOwner(ids, config) {
+  const list = [...(config?.mainOwner || []), process.env.MAIN_OWNER || "", process.env.OWNER_NUMBER || ""].map(digits).filter(Boolean);
+  for (const id of ids) if (list.includes(id)) return true;
+  return false;
+}
+function isAnyOwner(sock, m, sender, config) {
+  if (m?.key?.fromMe || m?.fromMe) return true;
+  if (m?.isOwner) return true;
+  const ids = getAllSenderIds(m, sender);
+  return isPairedOwner(sock, ids) || isMainOwner(ids, config);
+}
 async function getAdmins(sock, chat) {
   try {
     const metadata = await sock.groupMetadata(chat);
     const admins = new Set();
     for (const p of metadata.participants) {
-      if (p.admin === "admin" || p.admin === "superadmin") admins.add(digits(p.id));
+      if (p.admin === "admin" || p.admin === "superadmin") {
+        for (const id of getAllParticipantIds(p)) admins.add(id);
+      }
     }
     return { admins, metadata };
   } catch { return { admins: new Set(), metadata: null }; }
@@ -22,47 +47,69 @@ module.exports = {
   desc: "Add user to group by number",
   category: "Group",
   ownerOnly: false,
+  execute: async (a, b, c) => {
+    let sock, m, args, from, sender, isOwner, config, reply;
+    if (a && a.sock) { ({ sock, m, args = [], from, sender, isOwner, config, reply } = a); }
+    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; isOwner = ctx.isOwner || m?.isOwner; config = ctx.config; reply = ctx.reply || m?.reply; }
+    if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
+    if (!config) config = { mainOwner: [] };
 
-  execute: async ({ from, sender, args, number, isOwner, config, reply, sock, m }) => {
     const chat = from;
-    if (!chat.endsWith("@g.us")) return reply("❌ This command works inside groups only.");
+    if (!chat || !chat.endsWith("@g.us")) return reply("❌ This command works inside groups only.");
 
-    // FIX: Admin check - digits on BOTH sides
     const { admins, metadata } = await getAdmins(sock, chat);
-    const me = digits(sender);
-    const isSenderAdmin = admins.has(me);
-
-    if (!isSenderAdmin && !isOwner && !config.mainOwner.includes(me)) {
+    const senderIds = getAllSenderIds(m, sender);
+    let isSenderAdmin = false;
+    if (m?.isAdmin === true) isSenderAdmin = true;
+    else { for (const id of senderIds) if (admins.has(id)) isSenderAdmin = true; }
+    if (!isSenderAdmin && !isAnyOwner(sock, m, sender, config)) {
       return reply("⛔ Only group admins and bot owners can use this.");
     }
-
     if (!metadata) return reply("❌ Could not load group info. Try again.");
 
-    const botJidDigits = digits(sock.user?.id);
-    const isBotAdmin = admins.has(botJidDigits);
+    // FIX: Bot admin - LID safe
+    const botIds = new Set([digits(sock.user?.id), digits(sock.user?.lid)]);
+    if (sock.user?.id) botIds.add(String(sock.user.id).split(":")[0].split("@")[0]);
+    let isBotAdmin = false;
+    for (const p of metadata.participants) {
+      if (p.admin === "admin" || p.admin === "superadmin") {
+        const pIds = getAllParticipantIds(p);
+        for (const b of botIds) if (b && pIds.has(b)) isBotAdmin = true;
+      }
+    }
     if (!isBotAdmin) return reply("❌ Bot must be admin to add members.");
 
-    if (!args[0]) return reply("❌ Usage: `.invite 234812345678`\nExample: `.invite 234812345678`");
+    // FIX: Get target - mention / reply / number
+    let target = "";
+    const ctx = m?.message?.extendedTextMessage?.contextInfo || {};
+    if (ctx.mentionedJid?.length) target = digits(ctx.mentionedJid[0]);
+    else if (ctx.participant) target = digits(ctx.participant);
+    else if (ctx.participantAlt) target = digits(ctx.participantAlt);
+    else if (args[0]) target = digits(args[0]);
+    if (!target || target.length < 7) return reply("❌ Usage: `.invite 234812345678`\nExample: `.invite 234812345678`\nOr: `.invite @user`");
 
-    const target = digits(args[0]);
-    if (target.length < 7) return reply("❌ Invalid number. Example: `.invite 234812345678`");
-
-    // Already in group check
-    const already = metadata.participants.find(p => digits(p.id) === target);
+    const already = metadata.participants.find(p => getAllParticipantIds(p).has(target));
     if (already) return reply(`❌ @${target} is already in this group.`);
 
     try {
+      // FIX: Check if user exists on WhatsApp first, then add
+      const exists = await sock.onWhatsApp(target + "@s.whatsapp.net").catch(() => []);
+      if (!exists?.length && !exists?.[0]?.exists) {
+        // Still try - onWhatsApp fit fail for privacy, but warn
+        console.log("[INVITE] onWhatsApp check failed, trying anyway");
+      }
       await sock.groupParticipantsUpdate(chat, [target + "@s.whatsapp.net"], "add");
-      return reply(`┏━━━━━━━━━━━━━━━━━❍
-┃ ✅ *INVITE*
-┃
-┗━━━━━━━━━━━━━━━━━❍
-┃✧ *${metadata.subject}*
-┃ ╼⟡ Added: @${target}
-┃ ╼⟡ Members: ${metadata.participants.length + 1}
-┗━━━━━━━━━━━━━━━━━❍`);
-    } catch {
-      return reply(`❌ Failed to add @${target}.\nUser may have privacy on, blocked bot, or number is invalid.`);
+      return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃ ✅ *INVITE*\n┃\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ *${metadata.subject}*\n┃ ╼⟡ Added: @${target}\n┃ ╼⟡ Members: ${metadata.participants.length + 1}\n┗━━━━━━━━━━━━━━━━━❍`);
+    } catch (e) {
+      console.log("[INVITE ERROR]", e.message);
+      // If direct add fails (privacy), send invite link instead
+      try {
+        const code = await sock.groupInviteCode(chat);
+        const link = `https://chat.whatsapp.com/${code}`;
+        return reply(`❌ Could not add @${target} directly.\nThey fit get privacy ON or block bot.\n\nSend them this link:\n${link}`);
+      } catch {
+        return reply(`❌ Failed to add @${target}.\nUser may have privacy on, blocked bot, or number is invalid.`);
+      }
     }
   }
 };
