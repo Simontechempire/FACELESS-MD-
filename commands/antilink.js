@@ -2,7 +2,7 @@ const fs = require("fs");
 const path = require("path");
 
 const DIR = path.join(__dirname, "..", "database");
-const LINK_REGEX = /(https?:\/\/|www\.|chat\.whatsapp\.com\/|wa\.me\/|t\.me\/|discord\.gg\/|instagram\.com\/|facebook\.com\/|youtube\.com\/|youtu\.be\/|tiktok\.com\/)/i;
+const LINK_REGEX = /(https?:\/\/|www\.|chat\.whatsapp\.com\/|wa\.me\/|t\.me\/|discord\.gg\/|instagram\.com\/|facebook\.com\/|youtube\.com\/|youtu\.be\/|\bot.py\|tiktok\.com\/)/i;
 
 function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
 
@@ -34,8 +34,11 @@ function isAnyOwner(sock, m, sender, config) {
   return isPairedOwner(sock, ids) || isMainOwner(ids, config);
 }
 
-// ✅ ONE botId everywhere: always sock.user.id, never `number`
-function getBotId(sock) { return digits(sock?.user?.id); }
+// ✅ FIX: Use SAME botId as sessionManager - sessionBotId / config.botId first, sock.user.id last
+// sessionManager passes botId = session.botId (real paired phone). That is the file name for ALL per-session files.
+function getBotId(sock, fallback) {
+  return digits(fallback || sock?.sessionBotId || sock?.__antilinkBotId || sock?.user?.id || sock?.user?.lid);
+}
 
 function getFile(botId) { return path.join(DIR, `antilink_${botId}.json`); }
 function load(botId) {
@@ -73,12 +76,15 @@ function getText(m) {
   return msg.conversation || msg.extendedTextMessage?.text || msg.imageMessage?.caption || msg.videoMessage?.caption || msg.documentMessage?.caption || msg.viewOnceMessage?.message?.imageMessage?.caption || msg.viewOnceMessage?.message?.videoMessage?.caption || msg.viewOnceMessageV2?.message?.imageMessage?.caption || msg.viewOnceMessageV2?.message?.videoMessage?.caption || "";
 }
 
-// ✅ FIX 1: Per-sock flag, NOT global. Each session gets its own engine.
 function attachEngine(sock, config) {
+  // ✅ FIX: Always update config + botId, even if already attached. Don't return before updating.
+  if (config) {
+    sock.__antilinkConfig = config;
+    const b = digits(config.botId || config.sessionNumber);
+    if (b) sock.__antilinkBotId = b;
+  }
   if (!sock || sock.__antilinkAttached) return;
   sock.__antilinkAttached = true;
-  // Store config on sock so engine can check real Main Owner
-  if (config) sock.__antilinkConfig = config;
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     try {
@@ -94,7 +100,7 @@ function attachEngine(sock, config) {
           const sender = m.key.participant || m.key.remoteJid;
           const senderIds = getSenderIds(m, sender);
           const me = digits(sender);
-          // ✅ FIX 2: Same botId as execute()
+          // ✅ Same botId as execute() - sessionBotId first
           const botId = getBotId(sock);
           if (!botId) continue;
           const db = load(botId);
@@ -106,7 +112,6 @@ function attachEngine(sock, config) {
           let isAdmin = false;
           for (const id of senderIds) if (admins.has(id)) isAdmin = true;
           if (isAdmin) continue;
-          // ✅ FIX 3: Real config, not { mainOwner: [] }
           if (isPairedOwner(sock, senderIds) || isMainOwner(senderIds, cfg)) continue;
           if (isAllowed(text, setting.allowlist || [])) continue;
           try { const code = await sock.groupInviteCode(from); if (code && text.includes(code)) continue; } catch {}
@@ -157,12 +162,11 @@ module.exports = {
   attachEngine,
   onMessage: async (a, b) => { try { const sock = a?.sock || a; const cfg = a?.config || b?.config; if (sock) attachEngine(sock, cfg); } catch {} },
   execute: async (a, b, c) => {
-    let sock, m, args, from, sender, isOwner, config, reply;
-    if (a && a.sock) { ({ sock, m, args = [], from, sender, isOwner, config, reply } = a); }
-    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; isOwner = ctx.isOwner || m?.isOwner; config = ctx.config; reply = ctx.reply || m?.reply; }
+    let sock, m, args, from, sender, isOwner, config, reply, number;
+    if (a && a.sock) { ({ sock, m, args = [], from, sender, isOwner, config, reply, number } = a); }
+    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; isOwner = ctx.isOwner || m?.isOwner; config = ctx.config; reply = ctx.reply || m?.reply; number = ctx.number; }
     if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
     if (!config) config = { mainOwner: [] };
-    // ✅ Keep engine attached with real config on every command
     attachEngine(sock, config);
     const chat = from;
     if (!chat || !chat.endsWith("@g.us")) return reply("❌ This command works inside groups only.");
@@ -171,8 +175,9 @@ module.exports = {
     let isSenderAdmin = false; for (const id of senderIds) if (admins.has(id)) isSenderAdmin = true;
     if (!isSenderAdmin && !isAnyOwner(sock, m, sender, config)) return reply("⛔ Only group admins and bot owners can configure this.");
     const youAdmin = m?.isAdmin === true || [...senderIds].some(id => admins.has(id));
-    // ✅ FIX 2: Same botId as engine - sock.user.id only
-    const botId = getBotId(sock);
+    // ✅ FIX: Use number / config.botId passed from sessionManager, NOT sock.user.id alone
+    const botId = getBotId(sock, number || config?.botId || config?.sessionNumber);
+    if (!botId) return reply("❌ Bot not ready yet, try again in 5 seconds.");
     const db = load(botId);
     if (!db[chat]) db[chat] = { enabled: false, mode: "delete", allowlist: [] };
     if (!Array.isArray(db[chat].allowlist)) db[chat].allowlist = [];
@@ -181,7 +186,6 @@ module.exports = {
     if (action === "on") {
       if (!["delete", "warn", "kick"].includes(mode)) return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃ 🛡️ *ANTILINK*\n┗━━━━━━━━━━━━━━━━━❍\n┃ ╼⟡ Choose a mode:\n┃ ├╼⟡ .antilink on delete\n┃ ├╼⟡ .antilink on warn\n┃ ├╼⟡ .antilink on kick\n┃ ├╼⟡ Bot Admin: ${botAdmin ? "YES ✅" : "NO ❌"}\n┗━━━━━━━━━━━━━━━━━❍`);
       db[chat].enabled = true; db[chat].mode = mode; save(botId, db);
-      // ✅ Verify what was just saved - no guessing
       const check = load(botId)[chat];
       return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃ 🛡️ *ANTILINK ON*\n┗━━━━━━━━━━━━━━━━━❍\n┃ ╼⟡ Mode: ${mode.toUpperCase()}\n┃ ├╼⟡ Saved: ${check.enabled ? "YES ✅" : "NO ❌"}\n┃ ├╼⟡ Bot Admin: ${botAdmin ? "YES ✅" : "NO ❌ - Make bot admin to delete/kick"}\n┃ ├╼⟡ Admins exempt ✅\n┃ ├╼⟡ Own group link allowed ✅\n┗━━━━━━━━━━━━━━━━━❍`);
     }
