@@ -1,6 +1,6 @@
 const axios = require("axios");
 const { downloadMediaMessage } = require("@whiskeysockets/baileys");
-const ytdlp = require("yt-dlp-exec");
+const ytdl = require("@distube/ytdl-core");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
@@ -10,16 +10,26 @@ async function fetchBuffer(url) {
   const r = await axios.get(url, { responseType: "arraybuffer", timeout: 30000, maxContentLength: Infinity, maxBodyLength: Infinity, headers: { "User-Agent": "Mozilla/5.0" } });
   return Buffer.from(r.data);
 }
-async function ytdlpBuf(url, audio = false) {
-  const base = tmpFile(audio ? "mp3" : "mp4");
-  const tmpl = base.replace(/\.(mp3|mp4)$/, "") + ".%(ext)s";
-  if (audio) await ytdlp(url, { extractAudio: true, audioFormat: "mp3", output: tmpl, noPlaylist: true, maxFilesize: "50M" });
-  else await ytdlp(url, { format: "mp4[height<=720]/best[height<=720]", remuxVideo: "mp4", output: tmpl, noPlaylist: true, maxFilesize: "50M" });
-  let file = base;
-  if (!fs.existsSync(file)) { const prefix = path.basename(base).split(".")[0]; const found = fs.readdirSync(os.tmpdir()).find(f => f.startsWith(prefix)); if (found) file = path.join(os.tmpdir(), found); }
-  const buf = fs.readFileSync(file);
-  try { fs.unlinkSync(file); } catch {}
+// YouTube via ytdl-core - no yt-dlp binary needed, works on Render
+async function ytBuffer(url, audio = false) {
+  if (!ytdl.validateURL(url)) throw new Error("Invalid YouTube link.");
+  const info = await ytdl.getInfo(url);
+  const format = audio
+    ? ytdl.chooseFormat(info.formats, { quality: "highestaudio", filter: "audioonly" })
+    : ytdl.chooseFormat(info.formats, { quality: "18" }) || ytdl.chooseFormat(info.formats, { filter: "videoandaudio" });
+  if (!format || !format.url) throw new Error("No YouTube format found.");
+  // Limit to 50MB for WhatsApp
+  const buf = await fetchBuffer(format.url);
+  if (buf.length > 50 * 1024 * 1024) throw new Error("Video too big for WhatsApp (over 50MB). Try shorter video.");
   return buf;
+}
+// Instagram / Facebook / Twitter via Cobalt API - no yt-dlp needed
+async function cobaltBuffer(url) {
+  const r = await axios.post("https://api.cobalt.tools/api/json", { url, videoQuality: "720", filenamePattern: "basic" }, { headers: { "Content-Type": "application/json", Accept: "application/json" }, timeout: 30000 });
+  const data = r.data;
+  const mediaUrl = data?.url || data?.picker?.[0]?.url;
+  if (!mediaUrl) throw new Error("Could not download. Link may be private or unsupported.");
+  return await fetchBuffer(mediaUrl);
 }
 async function getTarget(sock, m, from, ctx, types) {
   for (const t of types) {
@@ -32,7 +42,7 @@ async function getTarget(sock, m, from, ctx, types) {
 
 module.exports = {
   name: "media",
-  aliases: ["med", "mdia"], // FIX: Remove "dl" + "download" - dem belong to download.js only
+  aliases: ["med", "mdia"],
   desc: "Media tools - real file, not link",
   category: "Media",
   ownerOnly: false,
@@ -53,13 +63,13 @@ module.exports = {
       if (sub === "yt") {
         if (!url) return reply("Usage: .media yt <youtube link>");
         await reply("⏳ Downloading YouTube video...");
-        const buf = await ytdlpBuf(url, false);
+        const buf = await ytBuffer(url, false);
         return await sock.sendMessage(from, { video: buf, caption: "🎬 YouTube Video", mimetype: "video/mp4" }, { quoted: m });
       }
       if (sub === "ytmp3") {
         if (!url) return reply("Usage: .media ytmp3 <link>");
         await reply("⏳ Downloading audio...");
-        const buf = await ytdlpBuf(url, true);
+        const buf = await ytBuffer(url, true);
         return await sock.sendMessage(from, { audio: buf, mimetype: "audio/mp4", fileName: "audio.mp3" }, { quoted: m });
       }
       if (sub === "tiktok") {
@@ -74,18 +84,20 @@ module.exports = {
       if (sub === "ig") {
         if (!url) return reply("Usage: .media ig <link>");
         await reply("⏳ Downloading Instagram...");
-        const buf = await ytdlpBuf(url, false);
+        const buf = await cobaltBuffer(url);
         try { return await sock.sendMessage(from, { video: buf, caption: "📸 Instagram", mimetype: "video/mp4" }, { quoted: m }); }
         catch { return await sock.sendMessage(from, { image: buf, caption: "📸 Instagram" }, { quoted: m }); }
       }
       if (sub === "fb") {
         if (!url) return reply("Usage: .media fb <link>");
-        const buf = await ytdlpBuf(url, false);
+        await reply("⏳ Downloading Facebook...");
+        const buf = await cobaltBuffer(url);
         return await sock.sendMessage(from, { video: buf, caption: "📘 Facebook", mimetype: "video/mp4" }, { quoted: m });
       }
       if (sub === "twitter") {
         if (!url) return reply("Usage: .media twitter <link>");
-        const buf = await ytdlpBuf(url, false);
+        await reply("⏳ Downloading Twitter...");
+        const buf = await cobaltBuffer(url);
         return await sock.sendMessage(from, { video: buf, caption: "🐦 Twitter", mimetype: "video/mp4" }, { quoted: m });
       }
       if (sub === "song") {
@@ -95,7 +107,6 @@ module.exports = {
         const buf = await fetchBuffer(s.previewUrl);
         return await sock.sendMessage(from, { audio: buf, mimetype: "audio/mp4", fileName: `${s.trackName}.mp3` }, { quoted: m });
       }
-      // FIX: Unsplash dead -> picsum + buffer
       if (sub === "image") {
         if (!text) return reply("Usage: .media image cat");
         const buf = await fetchBuffer(`https://picsum.photos/800/600?random=${encodeURIComponent(text)}`);
@@ -128,7 +139,6 @@ module.exports = {
         const target = await getTarget(sock, m, from, ctx, ["videoMessage"]);
         if (!target) return reply("Reply to video with .media toaudio");
         const buf = await downloadMediaMessage(target, "buffer", {}, { logger: sock.logger || { level: "silent" }, reuploadRequest: sock.updateMediaMessage });
-        // NOTE: This sends video bytes as audio - for real extract, need ffmpeg. Keep as-is for now, but real audio extract needs yt-dlp/ffmpeg.
         return await sock.sendMessage(from, { audio: Buffer.from(buf), mimetype: "audio/mp4" }, { quoted: m });
       }
       if (sub === "tovoice") {
@@ -137,9 +147,8 @@ module.exports = {
         const buf = await downloadMediaMessage(target, "buffer", {}, { logger: sock.logger || { level: "silent" }, reuploadRequest: sock.updateMediaMessage });
         return await sock.sendMessage(from, { audio: Buffer.from(buf), mimetype: "audio/ogg; codecs=opus", ptt: true }, { quoted: m });
       }
-      // Image effects - need sharp, so tell truth: no fake effect
       if (["crop", "blur", "grayscale", "invert", "rotate", "resize", "compress"].includes(sub)) {
-        return reply(`❌ .media ${sub} need 'sharp' library for real effect.\nInstall: npm install sharp\nFor now, use .media sticker / .media toimg instead.`);
+        return reply(`❌ .media ${sub} needs sharp library.\nInstall: npm install sharp`);
       }
       if (sub === "meme") {
         if (!text) return reply("Usage: .media meme Hello World");
@@ -165,7 +174,7 @@ module.exports = {
         const buf = await fetchBuffer(url);
         return await sock.sendMessage(from, { video: buf, caption: "MP4", mimetype: "video/mp4" }, { quoted: m });
       }
-      if (sub === "pdf") return reply(`❌ .media pdf no get real free API.\nUse Google Docs to convert text to PDF. I no go send fake link again.`);
+      if (sub === "pdf") return reply(`❌ .media pdf has no free API. Use Google Docs to convert text to PDF.`);
       if (sub === "qr") {
         if (!text) return reply("Usage: .media qr Hello");
         const buf = await fetchBuffer(`https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=${encodeURIComponent(text)}`);
@@ -176,8 +185,8 @@ module.exports = {
         const buf = await fetchBuffer(`https://image.thum.io/get/width/800/${url}`);
         return await sock.sendMessage(from, { image: buf, caption: `Screenshot: ${url}` }, { quoted: m });
       }
-      if (sub === "emoji") return reply("❌ .media emoji need real emoji-to-sticker API. Use WhatsApp emoji sticker directly for now.");
-      if (sub === "video") return reply("❌ Use .media yt <youtube link> for real video, or .download youtube <link>.\nI no go send YouTube search link again.");
+      if (sub === "emoji") return reply("❌ .media emoji needs emoji-to-sticker API. Use WhatsApp emoji sticker directly.");
+      if (sub === "video") return reply("❌ Use .media yt <youtube link> for real video.");
       return reply(`❌ Unknown media.\n${list}`);
     } catch (e) { console.log("[MEDIA ERROR]", e.message); return reply(`❌ Media error: ${e.message}`); }
   }
