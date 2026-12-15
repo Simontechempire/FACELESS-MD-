@@ -159,6 +159,6 @@ module.exports = {
 ┗━━━━━━━━━━━━━━━━━❍
 ┃ *FACELESS IS TECH*
 ┗━━━━━━━━━━━━━━━━━❍
-`POWER BY FACELESS TECH`);
+POWER BY FACELESS TECH`);
   }
 };
