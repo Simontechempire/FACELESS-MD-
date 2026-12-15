@@ -1,106 +1,135 @@
 const fs = require("fs");
 const path = require("path");
+function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
 
-function digits(v) {
-  return String(v || "").split(":")[0].replace(/\D/g, "");
-}
+// YOUR VIDEO - go play for top of goodbye message
+const GOODBYE_VIDEO = "https://files.catbox.moe/689iu4.mp4";
 
-// FIX: Per-group ON/OFF - so it does NOT send to every group
-const DIR = "./database";
-const FILE = path.join(DIR, "goodbye.json");
-function loadDB() {
-  try {
-    if (!fs.existsSync(FILE)) return {};
-    return JSON.parse(fs.readFileSync(FILE, "utf8"));
-  } catch { return {}; }
-}
-function saveDB(data) {
-  try {
-    fs.mkdirSync(DIR, { recursive: true });
-    fs.writeFileSync(FILE, JSON.stringify(data, null, 2));
-  } catch {}
+function getAllParticipantIds(p) {
+  const ids = new Set();
+  const add = (v) => { const d = digits(v); if (d) ids.add(d); };
+  add(p.id); add(p.lid); add(p.phoneNumber); add(p.jid); add(p.pn);
+  if (p.id) add(String(p.id).split(":")[0].split("@")[0]);
+  if (p.lid) add(String(p.lid).split(":")[0].split("@")[0]);
+  return ids;
 }
 
 async function sendGoodbye(sock, chat, jid) {
   try {
     const metadata = await sock.groupMetadata(chat);
+    // ONLY send if BOT na admin for this group - if bot no be admin, no send
+    const botIds = new Set([digits(sock.user?.id), digits(sock.user?.lid)]);
+    if (sock.user?.id) botIds.add(String(sock.user.id).split(":")[0].split("@")[0]);
+    let botAdmin = false;
+    for (const p of metadata.participants) {
+      if (p.admin === "admin" || p.admin === "superadmin") {
+        const pIds = getAllParticipantIds(p);
+        for (const b of botIds) if (b && pIds.has(b)) botAdmin = true;
+      }
+    }
+    if (!botAdmin) return; // Bot no be admin for this group - skip, no send
+
     const user = digits(jid);
-    const msg = `┏━━━━━━━━━━━━━━━━━❍\n┃ 👋 *GOODBYE*\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ *${metadata.subject}*\n┃ ╼⟡ @${user} left the group 👋\n┃ ├╼⟡ Members: ${metadata.participants.length}\n┃ ├╼⟡ We will miss you!\n┗━━━━━━━━━━━━━━━━━❍`;
-    await sock.sendMessage(chat, { text: msg, mentions: [jid] });
-  } catch {}
+    const userP = metadata.participants.find(p => getAllParticipantIds(p).has(user));
+    const userJid = userP?.id || jid;
+    const groupName = metadata.subject || "Group";
+    const members = metadata.participants.length;
+
+    // ✨ BEAUTIFUL STYLISH ANIMATED GOODBYE ✨
+    const caption =
+`╭───〔 🌙 *G O O D B Y E* 〕───╮\n` +
+`│\n` +
+`│  👋  *@${user} left...*\n` +
+`│\n` +
+`│  ✦ ──── ✦ ──── ✦\n` +
+`│\n` +
+`│  🏠  *${groupName}*\n` +
+`│  👥  *Members now:* ${members}\n` +
+`│  💔  *We go miss you...*\n` +
+`│\n` +
+`│  ✦ ──── ✦ ──── ✦\n` +
+`│\n` +
+`│  🕊️  *Goodbye, take care...*\n` +
+`│  ✨  *Door still open for you.*\n` +
+`│\n` +
+`╰───〔 👋 *SEE YOU AGAIN* 〕───╯`;
+
+    // VIDEO for top + caption - send as video with gifPlayback for animation feel
+    try {
+      await sock.sendMessage(chat, {
+        video: { url: GOODBYE_VIDEO },
+        caption: caption,
+        mentions: [userJid],
+        gifPlayback: true,
+        mimetype: "video/mp4"
+      });
+    } catch (e) {
+      // If video fail (network), send text only - no go fail silently
+      console.log("[GOODBYE VIDEO FAIL]", e.message);
+      await sock.sendMessage(chat, { text: caption, mentions: [userJid] });
+    }
+  } catch (e) { console.log("[GOODBYE ERROR]", e.message); }
 }
 
 module.exports = {
   name: "goodbye",
   aliases: ["bye", "left"],
-  desc: "Goodbye members who leave - only enabled groups",
+  desc: "Auto goodbye with video - always ON for groups where bot is admin",
   category: "Group",
   ownerOnly: false,
 
   // AUTO - called by your main file on group-participants.update
+  // NO ON/OFF - always active
   onGroupUpdate: async (sock, update) => {
     if (update.action !== "remove") return;
     const chat = update.id;
-    if (!chat.endsWith("@g.us")) return;
-
-    // FIX 1: Only if goodbye is ON for THIS group
-    const db = loadDB();
-    if (!db[chat]) return; // OFF by default - will NOT send to every group
-
+    if (!chat || !chat.endsWith("@g.us")) return;
     for (const jid of update.participants) {
-      // FIX 2: Don't say goodbye to bot itself
-      if (digits(jid) === digits(sock.user?.id)) continue;
-      // FIX 3: Only send to THIS group (update.id), never loop all groups
+      // Don't say goodbye to bot itself
+      if (digits(jid) === digits(sock.user?.id) || digits(jid) === digits(sock.user?.lid)) continue;
+      // Send immediately, no delay, no check for ON/OFF
       await sendGoodbye(sock, chat, jid);
-      await new Promise(r => setTimeout(r, 500));
     }
   },
 
-  // .goodbye on / off / status / @user (test)
-  execute: async ({ from, sender, args, number, isOwner, config, reply, sock, m }) => {
+  // ALSO support direct call from connection.js: onMessage style
+  onMessage: async (sock, update) => {
+    if (update?.action) await module.exports.onGroupUpdate(sock, update);
+  },
+
+  // .goodbye @user = manual test only, NO on/off
+  execute: async (a, b, c) => {
+    let sock, m, args, from, reply;
+    if (a && a.sock) { ({ sock, m, args = [], from, reply } = a); }
+    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; reply = ctx.reply || m?.reply; }
+    if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
     const chat = from;
-    if (!chat.endsWith("@g.us")) return reply("❌ Groups only.");
+    if (!chat || !chat.endsWith("@g.us")) return reply("❌ Groups only.\nGoodbye na auto - e go send by itself when person comot.");
 
-    // Admin check for on/off
-    const action = (args[0] || "").toLowerCase();
-    if (["on", "off", "status"].includes(action)) {
-      let isAdmin = false;
-      try {
-        const metadata = await sock.groupMetadata(chat);
-        const p = metadata.participants.find(x => digits(x.id) === digits(sender));
-        if (p && (p.admin === "admin" || p.admin === "superadmin")) isAdmin = true;
-      } catch {}
-      const isMainOwner = (config?.mainOwner || []).map(digits).includes(digits(sender));
-      if (!isAdmin && !isOwner && !isMainOwner) return reply("⛔ Only group admins can turn goodbye on/off.");
-
-      const db = loadDB();
-      if (action === "on") {
-        db[chat] = true; saveDB(db);
-        return reply("✅ Goodbye ON for THIS group only.\nWhen someone leaves this group, I will say goodbye here.");
-      }
-      if (action === "off") {
-        delete db[chat]; saveDB(db);
-        return reply("❌ Goodbye OFF for this group.");
-      }
-      if (action === "status") {
-        return reply(db[chat] ? "✅ Goodbye is ON for this group." : "❌ Goodbye is OFF for this group.\nUse .goodbye on to enable.");
-      }
-    }
-
-    // MANUAL TEST - .goodbye @user
+    // Manual test - .goodbye @user or reply
     let target = null;
     const ctx = m?.message?.extendedTextMessage?.contextInfo || {};
     if (ctx.mentionedJid?.length) target = ctx.mentionedJid[0];
     if (!target && ctx.participant) target = ctx.participant;
-    // FIX: Don't build fake JID from digits - use real participant id
+    if (!target && ctx.participantAlt) target = ctx.participantAlt;
     if (!target && args[0]) {
       try {
         const metadata = await sock.groupMetadata(chat);
-        const found = metadata.participants.find(x => digits(x.id) === digits(args[0]));
+        const found = metadata.participants.find(x => getAllParticipantIds(x).has(digits(args[0])));
         if (found) target = found.id;
       } catch {}
     }
-    if (!target) return reply("❌ Usage:\n.goodbye on - Enable for this group\n.goodbye off - Disable\n.goodbye @user - Test goodbye");
+    if (!target) {
+      return reply(
+        `👋 *GOODBYE - AUTO*\n\n` +
+        `✅ Always ON - No need .goodbye on/off\n` +
+        `✅ Go send to EVERY group where bot na admin\n` +
+        `✅ Go send immediately person comot\n` +
+        `🎬 Video: Included for top\n\n` +
+        `Test am: .goodbye @user`
+      );
+    }
     await sendGoodbye(sock, chat, target);
+    return reply("✅ Test goodbye sent.");
   }
 };
