@@ -112,12 +112,11 @@ module.exports = {
     }
     try {
       let buffer = null;
+      // ✅ FIXED: logger + reuploadRequest must be in 3rd arg, not 4th
+      const dlOpts = { logger: sock.logger || { child: () => ({ level: "silent" }), level: "silent" }, reuploadRequest: sock.updateMediaMessage };
       if (isQuoted) {
-        // ✅ FIX: fromMe must match who sent the quoted message, not always false
-        // If quoted is from bot, fromMe = true, else false. Baileys needs this to decrypt.
         const qParticipant = ctx.participant || ctx.participantAlt || sender;
         const qIsFromMe = qParticipant === sock.user?.id || digits(qParticipant) === digits(sock.user?.id) || digits(qParticipant) === digits(sock.user?.lid);
-        // ✅ FIX: Pass full quoted message object, not just imageMessage, so Baileys can decrypt
         const fullQuoted = { ...quotedMsg };
         if (!fullQuoted.imageMessage && quotedImage) fullQuoted.imageMessage = quotedImage;
         buffer = await downloadMediaMessage(
@@ -131,11 +130,11 @@ module.exports = {
             },
             message: fullQuoted
           },
-          "buffer", {},
-          { logger: sock.logger || { level: "silent" }, reuploadRequest: sock.updateMediaMessage }
+          "buffer",
+          dlOpts
         );
       } else {
-        buffer = await downloadMediaMessage(m, "buffer", {}, { logger: sock.logger || { level: "silent" }, reuploadRequest: sock.updateMediaMessage });
+        buffer = await downloadMediaMessage(m, "buffer", dlOpts);
       }
       if (!buffer || !Buffer.from(buffer).length) return reply("❌ Failed to download image. Try again.");
       await sock.updateProfilePicture(chat, Buffer.from(buffer));
