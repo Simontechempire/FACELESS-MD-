@@ -2,23 +2,9 @@ const express = require("express");
 const path = require("path");
 const fs = require("fs-extra");
 const config = require("./config");
-const { getPairingCode, getAllSessions } = require("./lib/sessionManager");
-const privacy = require('./Commands/ownerprivacy');
-// On every message, BEFORE commands:
-const mode = require('./Commands/mode');
-// BEFORE running any command:
-if (!mode.canUse(sock, m, sender, from, config, isOwner)) {
-  // Private: ignore non-owner. Modest: ignore DM
-  return;
-}
-// For modest: block fun/NSFW
-if ((globalThis.botMode === "modest" || mode.load(digits(sock.user.id)).mode === "modest") && mode.isBlockedInModest(cmd.category, cmd.name)) {
-  return reply("🤲 Modest mode: This command is disabled.");
-}
-const blocked = await privacy.onMessage({ sock, m, from, sender, text, config, isOwner });
-if (blocked) return; // Don't reply
-// On call:
-sock.ev.on('call', async ([call]) => { await privacy.onCall({ sock, call, config }); });
+// FIX: File is lib/sessionmanager.js (lowercase m) - capital M fails on Linux / Render
+const { getPairingCode, getAllSessions, startAllSessions } = require("./lib/sessionmanager");
+
 const app = express();
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -32,9 +18,9 @@ app.post("/api/pair", async (req, res) => {
   try {
     let { number } = req.body;
     number = String(number || "").replace(/[^0-9]/g, "");
-    if (!number || number.length < 10) return res.json({ success: false, error: "Enter valid WhatsApp number with country code. Example: 234807156915" });
-    const banned = Array.isArray(config.bannedNumbers) ? config.bannedNumbers : [];
-    if (banned.includes(number)) return res.json({ success: false, error: "This number is banned." });
+    if (!number || number.length < 10) return res.json({ success: false, error: "Enter valid WhatsApp number with country code. Example: 2348012345678" });
+    // NO whitelist here. Anyone can link any number, even if NOT in SESSIONS list.
+    // NO global banned check here - banned is per-session, handled in sessionmanager.js
     const result = await getPairingCode(number);
     if (!result || result.error) return res.json({ success: false, error: result?.error || "Failed to get pairing code" });
     res.json({ success: true, ...result });
@@ -51,18 +37,28 @@ app.get("/api/sessions", (req, res) => {
 
 app.get("/api/status/:number", (req, res) => {
   try {
+    const num = String(req.params.number || "").replace(/[^0-9]/g, "");
     const all = getAllSessions();
-    const found = all.find(s => s.number === req.params.number);
-    res.json({ success: true, session: found || { number: req.params.number, status: "not-found" } });
+    // Match by requested number OR real paired botId
+    const found = all.find(s => s.number === num || s.botId === num);
+    res.json({ success: true, session: found || { number: num, status: "not-found" } });
   } catch (e) { res.json({ success: false, error: e.message }); }
 });
 
-const PORT = config.port || 3000;
+const PORT = process.env.PORT || config.port || 3000;
 app.listen(PORT, async () => {
-  await fs.ensureDir(path.resolve(config.sessionDir || "./sessions"));
-  await fs.ensureDir(path.join(__dirname, "commands"));
+  await fs.ensureDir(path.resolve(config.sessionDir || "./faceless_sessions"));
+  await fs.ensureDir(path.join(__dirname, "Commands"));
   console.log(`\n🤖 ${config.botName || "FACELESS X MD"} running`);
   console.log(`🌐 Pairing Page: http://localhost:${PORT}`);
-  console.log(`👑 Main Owner: ${(config.mainOwner && config.mainOwner[0]) || "Not set"}`);
-  console.log(`📁 Sessions folder: ${config.sessionDir || "./sessions"}\n`);
+  console.log(`📁 Sessions folder: ${config.sessionDir || "./faceless_sessions"}`);
+  // Auto-start SESSIONS list on boot - if empty, nothing starts, anyone can still link later via /api/pair
+  try {
+    const started = await startAllSessions();
+    if (started.length > 0) console.log(`📱 Auto-started sessions:`, started);
+    else console.log(`📱 No SESSIONS in .env - waiting for anyone to link via pairing page.`);
+  } catch (e) {
+    console.log("[START SESSIONS]", e.message);
+  }
+  console.log("");
 });
