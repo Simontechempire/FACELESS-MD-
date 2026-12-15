@@ -104,7 +104,7 @@ module.exports = {
       const targetIds = getAllParticipantIds(targetP);
       if ([...botIds].some(b => b && targetIds.has(b))) { skipped.push(`${td} - cannot demote bot`); continue; }
       if ([...senderIds].some(s => targetIds.has(s)) && !isAnyOwner(sock, m, sender, config)) { skipped.push(`${td} - cannot demote yourself`); continue; }
-      if ([...targetIds].some(id => owners.includes(id)) { skipped.push(`${td} - cannot demote Main Owner`); continue; }
+      if ([...targetIds].some(id => owners.includes(id))) { skipped.push(`${td} - cannot demote Main Owner`); continue; }
       if ([...targetIds].some(id => isPairedOwner(sock, new Set([id])))) { skipped.push(`${td} - cannot demote Paired Owner`); continue; }
       if (targetP.admin === "superadmin") { skipped.push(`${td} - cannot demote group creator`); continue; }
       if (targetP.admin !== "admin") { skipped.push(`${td} - not an admin`); continue; }
