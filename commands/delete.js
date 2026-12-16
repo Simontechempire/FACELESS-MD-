@@ -4,32 +4,38 @@ function toSC(s){
 }
 
 module.exports = {
-  name: 'delete',
-  aliases: ['del', 'd'],
-  async execute(sock, from, msg, args) {
+  name: "delete",
+  aliases: ["del", "d"],
+  desc: "Delete replied message",
+  category: "Group",
+  ownerOnly: false,
+  execute: async (a, b, c) => {
+    let sock, m, args, from, sender, reply;
+    if (a && a.sock) { ({ sock, m, args = [], from, sender, reply } = a); }
+    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; reply = ctx.reply || m?.reply; }
+    if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
+
     try {
-      const ctx = msg.message?.extendedTextMessage?.contextInfo || msg.message?.imageMessage?.contextInfo || msg.message?.videoMessage?.contextInfo || msg.message?.audioMessage?.contextInfo || null
+      const ctx = m.message?.extendedTextMessage?.contextInfo || m.message?.imageMessage?.contextInfo || m.message?.videoMessage?.contextInfo || m.message?.audioMessage?.contextInfo || m.message?.stickerMessage?.contextInfo || m.message?.documentMessage?.contextInfo || null
 
-      // MUST REPLY TO A MESSAGE TO DELETE IT
       if (!ctx?.stanzaId) {
-        return sock.sendMessage(from, { text: `> ${toSC('Reply to a message to delete it')}\n> ${toSC('Example: reply .delete')}` }, { quoted: msg })
+        return reply(`> ${toSC('Reply to a message to delete it')}`)
       }
 
-      const keyToDelete = {
-        remoteJid: from,
-        fromMe: ctx.participant ? false : true,
-        id: ctx.stanzaId,
-        participant: ctx.participant || undefined
-      }
+      await sock.sendMessage(from, {
+        delete: {
+          remoteJid: from,
+          fromMe: ctx.participant ? false : true,
+          id: ctx.stanzaId,
+          participant: ctx.participant
+        }
+      })
 
-      // DELETE FOR EVERYONE
-      await sock.sendMessage(from, { delete: keyToDelete })
+      try { await sock.sendMessage(from, { react: { text: '🗑️', key: m.key } }) } catch {}
 
-      try { await sock.sendMessage(from, { react: { text: '🗑️', key: msg.key } }) } catch {}
-
-    } catch (error) {
-      console.error('[DELETE ERROR]', error.message)
-      return // SILENT - NO ERROR, NO LINK
+    } catch (e) {
+      console.log("[DELETE ERROR]", e.message)
+      return // SILENT
     }
   }
-        }
+};
