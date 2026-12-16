@@ -112,20 +112,40 @@ async function tryDelete(sock, m, parsed, extra) {
     return;
   }
 
-  console.log(`[AGS] ${parsed.kind} detected in ${target} from ${m.key?.participant || m.key?.remoteJid} - deleting`);
+  // ✅ FIX 1: Rebuild key with GROUP as remoteJid, keep original id + participant
+  // WhatsApp needs: remoteJid = group, participant = poster, id = original id
+  const deleteKey = {
+    remoteJid: target,
+    fromMe: false,
+    id: m.key?.id,
+    participant: m.key?.participant || m.key?.remoteJid,
+  };
+  // Keep participantJid if Baileys version uses it
+  if (m.key?.participantJid) deleteKey.participantJid = m.key.participantJid;
+  if (m.key?.participantAlt) deleteKey.participantAlt = m.key.participantAlt;
+
+  console.log(`[AGS] ${parsed.kind} detected in ${target} from ${deleteKey.participant} id=${deleteKey.id} origRemote=${m.key?.remoteJid} - deleting`);
+
+  // ✅ FIX 2: groupStatus goes in 3rd arg (options), NOT inside content
   const attempts = parsed.groupStatus
-    ? [{ delete: m.key, groupStatus: true }, { delete: m.key }]
-    : [{ delete: m.key }, { delete: m.key, groupStatus: true }];
+    ? [
+        { content: { delete: deleteKey }, opts: { groupStatus: true } },
+        { content: { delete: deleteKey }, opts: {} },
+        { content: { delete: m.key }, opts: {} },
+      ]
+    : [
+        { content: { delete: deleteKey }, opts: {} },
+        { content: { delete: m.key }, opts: {} },
+        { content: { delete: deleteKey }, opts: { groupStatus: true } },
+      ];
 
   let lastError = null;
-  for (const content of attempts) {
+  for (const a of attempts) {
     try {
-      await sock.sendMessage(target, content);
-      console.log(`[AGS] Deleted ${parsed.kind} in ${target}`);
+      await sock.sendMessage(target, a.content, a.opts);
+      console.log(`[AGS] Deleted ${parsed.kind} in ${target} with opts=${JSON.stringify(a.opts)}`);
       return;
-    } catch (e) {
-      lastError = e;
-    }
+    } catch (e) { lastError = e; }
   }
   console.log(`[AGS] DELETE FAIL in ${target}:`, lastError?.message);
 }
@@ -133,14 +153,14 @@ async function tryDelete(sock, m, parsed, extra) {
 function attach(sock) {
   if (!sock || sock._agsAttached) return;
   sock._agsAttached = true;
-  sock.ev.on("messages.upsert", async ({ messages, type }) => {
+  // ✅ FIX 3: Do NOT filter by type - status can arrive as notify OR append
+  sock.ev.on("messages.upsert", async ({ messages }) => {
     try {
-      if (type && type !== "notify") return;
       for (const m of messages || []) {
         if (!m) continue;
         if (DEBUG) {
           const inner = unwrap(m.message || {});
-          console.log(`[AGS DEBUG] from=${m.key?.remoteJid} participant=${m.key?.participant} isGroupStatus=${m.isGroupStatus} types=${inner ? Object.keys(inner).join(",") : "none"} stub=${m.messageStubType}`);
+          console.log(`[AGS DEBUG] from=${m.key?.remoteJid} participant=${m.key?.participant} id=${m.key?.id} isGroupStatus=${m.isGroupStatus} types=${inner ? Object.keys(inner).join(",") : "none"} stub=${m.messageStubType}`);
         }
         const parsed = parseStatus(m);
         if (!parsed || parsed.kind === "privateMention") continue;
