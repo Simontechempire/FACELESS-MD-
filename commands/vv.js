@@ -7,24 +7,22 @@ function toSC(s) {
 }
 function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
 
-function isOwnerCheck(sock, m, sender, isOwner) {
+function isOwnerCheck(sock, m, sender, isOwner, config) {
   if (isOwner) return true;
   if (m?.key?.fromMe || m?.fromMe) return true;
   if (m?.isOwner) return true;
   const ids = [digits(sender), digits(m?.sender), digits(m?.key?.participant)];
   const botIds = [digits(sock?.user?.id), digits(sock?.user?.lid)].filter(Boolean);
   if (ids.some(id => botIds.includes(id))) return true;
-  // Main owner from env
-  const main = [process.env.MAIN_OWNER, process.env.OWNER_NUMBER].map(digits).filter(Boolean);
+  const main = [...(config?.mainOwner || []), process.env.MAIN_OWNER, process.env.OWNER_NUMBER].map(digits).filter(Boolean);
   if (ids.some(id => main.includes(id))) return true;
   return false;
 }
 
-// ─── NEW BAILEYS: Unwrap all layers ───
+// ─── Unwrap ONLY to CHECK type, NOT to download ───
 function unwrap(msg) {
   let q = msg;
-  // Ephemeral -> ViewOnce -> Real
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 6; i++) {
     if (!q) break;
     if (q.ephemeralMessage) q = q.ephemeralMessage.message;
     else if (q.viewOnceMessage) q = q.viewOnceMessage.message;
@@ -36,103 +34,111 @@ function unwrap(msg) {
   return q;
 }
 
+async function streamToBuffer(stream) {
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
 module.exports = {
   name: "vv",
   aliases: ["viewonce", "vo"],
   desc: "Open view once message - Owner Only",
   category: "Download",
-  ownerOnly: true, // ─── FIX: Owner Only ───
+  ownerOnly: true,
   execute: async (a, b, c) => {
     let sock, m, args, from, sender, reply, isOwner, config;
     if (a && a.sock) { ({ sock, m, args = [], from, sender, reply, isOwner, config } = a); }
     else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; reply = ctx.reply || m?.reply; isOwner = ctx.isOwner; config = ctx.config; }
     if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
+    if (!config) config = { mainOwner: [] };
 
-    // ─── OWNER ONLY CHECK - Inside file, loader alone not enough ───
-    if (!isOwnerCheck(sock, m, sender, isOwner)) {
+    if (!isOwnerCheck(sock, m, sender, isOwner, config)) {
       return reply(`> ${toSC('Owner only')}`);
     }
 
     try {
-      // ─── GET QUOTED - Check ALL places (new Baileys handlers differ) ───
-      let ctxInfo = null;
-      let quotedMsg = null;
-      let quotedKey = null;
-
-      // 1. Extended text contextInfo
-      ctxInfo = m.message?.extendedTextMessage?.contextInfo
+      // ─── GET QUOTED - ALL places ───
+      let ctxInfo = m.message?.extendedTextMessage?.contextInfo
         || m.message?.imageMessage?.contextInfo
         || m.message?.videoMessage?.contextInfo
         || m.message?.stickerMessage?.contextInfo
-        || null;
+        || m?.contextInfo || null;
+
+      let quotedMsg = null;
+      let quotedKey = null;
 
       if (ctxInfo?.quotedMessage) {
         quotedMsg = ctxInfo.quotedMessage;
-        quotedKey = { remoteJid: from, id: ctxInfo.stanzaId, fromMe: false, participant: ctxInfo.participant };
+        quotedKey = {
+          remoteJid: from,
+          id: ctxInfo.stanzaId,
+          fromMe: false,
+          participant: ctxInfo.participant || ctxInfo.mentionedJid?.[0]
+        };
       }
-      // 2. Handler stored m.quoted
       if (!quotedMsg && m?.quoted) {
         quotedMsg = m.quoted.message || m.quoted.msg || m.quoted;
         quotedKey = m.quoted.key || quotedKey;
       }
-      // 3. Handler stored m.quotedMessage
       if (!quotedMsg && m?.quotedMessage) quotedMsg = m.quotedMessage;
-      // 4. Handler stored contextInfo on m
-      if (!quotedMsg && m?.contextInfo?.quotedMessage) {
-        quotedMsg = m.contextInfo.quotedMessage;
-        quotedKey = { remoteJid: from, id: m.contextInfo.stanzaId, participant: m.contextInfo.participant };
-      }
 
-      if (!quotedMsg) {
-        return reply(`> ${toSC('Reply to a view once message')}`);
-      }
+      // ✅ NEW BAILEYS: handler fit don already unwrap m.quoted into { message: {...} }
+      // If m.quoted itself IS the media, use am
+      if (!quotedMsg && m?.quoted?.imageMessage) quotedMsg = { imageMessage: m.quoted.imageMessage };
+      if (!quotedMsg && m?.quoted?.videoMessage) quotedMsg = { videoMessage: m.quoted.videoMessage };
+      if (!quotedMsg && m?.quoted?.audioMessage) quotedMsg = { audioMessage: m.quoted.audioMessage };
 
-      // ─── UNWRAP: ephemeral + viewOnce + viewOnceV2 ───
+      if (!quotedMsg) return reply(`> ${toSC('Reply to a view once message')}`);
+
+      // Check type with unwrap, but KEEP original for download
       const q = unwrap(quotedMsg);
-      console.log('[VV] unwrapped keys:', Object.keys(q || {}));
-
       const isImage = !!q.imageMessage;
       const isVideo = !!q.videoMessage;
       const isAudio = !!q.audioMessage;
-
       if (!isImage && !isVideo && !isAudio) {
         return reply(`> ${toSC('That is not a view once photo / video / audio')}`);
       }
-
       const mediaType = isImage ? 'image' : isVideo ? 'video' : 'audio';
       const mediaObj = q[mediaType + 'Message'];
 
-      // ─── NEW BAILEYS DOWNLOAD: Method 1 - downloadContentFromMessage ───
+      // Fix key - MUST be the quoted message key, not your own message key
+      if (!quotedKey) quotedKey = { remoteJid: from, id: ctxInfo?.stanzaId || m?.quoted?.key?.id, participant: ctxInfo?.participant };
+      if (!quotedKey.remoteJid) quotedKey.remoteJid = from;
+      if (!quotedKey.id) quotedKey.id = ctxInfo?.stanzaId;
+
       let buffer = null;
+
+      // ─── METHOD 1 [NEW BAILEYS - BEST]: downloadMediaMessage with ORIGINAL quotedMsg (with viewOnce wrapper) ───
       try {
-        const stream = await downloadContentFromMessage(mediaObj, mediaType);
-        const chunks = [];
-        for await (const chunk of stream) chunks.push(chunk);
-        buffer = Buffer.concat(chunks);
-        console.log('[VV] Method 1 size:', buffer.length);
-      } catch (e) {
-        console.log('[VV] Method 1 fail:', e.message);
-      }
+        buffer = await sock.downloadMediaMessage({ key: quotedKey, message: quotedMsg });
+        console.log('[VV] M1 original size:', buffer?.length);
+      } catch (e) { console.log('[VV] M1 fail:', e.message); }
 
-      // ─── Method 2 - sock.downloadMediaMessage with FULL quoted message ───
-      if (!buffer || buffer.length < 100) {
-        try {
-          // New Baileys needs the FULL original quoted message, not unwrapped
-          const fullQuoted = {
-            key: quotedKey || { remoteJid: from, id: ctxInfo?.stanzaId || m?.quoted?.key?.id, participant: ctxInfo?.participant },
-            message: quotedMsg
-          };
-          buffer = await sock.downloadMediaMessage(fullQuoted);
-          console.log('[VV] Method 2 size:', buffer?.length);
-        } catch (e2) { console.log('[VV] Method 2 fail:', e2.message); }
-      }
-
-      // ─── Method 3 - Try with unwrapped message ───
+      // ─── METHOD 2: downloadMediaMessage with UNWRAPPED ───
       if (!buffer || buffer.length < 100) {
         try {
           buffer = await sock.downloadMediaMessage({ key: quotedKey, message: { [mediaType + 'Message']: mediaObj } });
-          console.log('[VV] Method 3 size:', buffer?.length);
-        } catch (e3) { console.log('[VV] Method 3 fail:', e3.message); }
+          console.log('[VV] M2 unwrapped size:', buffer?.length);
+        } catch (e) { console.log('[VV] M2 fail:', e.message); }
+      }
+
+      // ─── METHOD 3: downloadContentFromMessage with mediaObj + directPath fix ───
+      if (!buffer || buffer.length < 100) {
+        try {
+          // New Baileys needs mediaKey + directPath + fileSha256 intact - mediaObj get am
+          const stream = await downloadContentFromMessage(mediaObj, mediaType);
+          buffer = await streamToBuffer(stream);
+          console.log('[VV] M3 stream size:', buffer?.length);
+        } catch (e) { console.log('[VV] M3 fail:', e.message); }
+      }
+
+      // ─── METHOD 4: If handler stored m.quoted as full WAMessage ───
+      if ((!buffer || buffer.length < 100) && m?.quoted?.key) {
+        try {
+          buffer = await sock.downloadMediaMessage(m.quoted);
+          console.log('[VV] M4 quoted size:', buffer?.length);
+        } catch (e) { console.log('[VV] M4 fail:', e.message); }
       }
 
       if (!buffer || buffer.length < 100) {
@@ -141,7 +147,7 @@ module.exports = {
 
       if (isImage) await sock.sendMessage(from, { image: buffer, caption: `> ${toSC('view once opened ooh')}` }, { quoted: m });
       else if (isVideo) await sock.sendMessage(from, { video: buffer, caption: `> ${toSC('view once opened ooh')}` }, { quoted: m });
-      else if (isAudio) await sock.sendMessage(from, { audio: buffer, mimetype: 'audio/mpeg' }, { quoted: m });
+      else if (isAudio) await sock.sendMessage(from, { audio: buffer, mimetype: 'audio/mpeg', ptt: mediaObj?.ptt || false }, { quoted: m });
 
       try { await sock.sendMessage(from, { react: { text: '👀', key: m.key } }); } catch {}
 
