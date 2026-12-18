@@ -48,6 +48,7 @@ async function sendWelcome(sock, chat, jid) {
         gifPlayback: true,
         mimetype: "video/mp4"
       });
+      console.log(`[WLC SENT] @${user} in ${groupName}`);
     } catch (e) {
       console.log("[WLC VIDEO FAIL]", e.message);
       await sock.sendMessage(chat, { text: caption, mentions: [userJid] });
@@ -56,24 +57,31 @@ async function sendWelcome(sock, chat, jid) {
 }
 
 async function onGroupUpdate(sock, update) {
-  if (update.action !== "add") return;
+  // FIX: Baileys 7 sends action as "add" OR "ADD" OR in update.participants
+  console.log("[WLC EVENT]", update.action, update.id, update.participants);
+  if (!update || !update.participants) return;
+  const action = String(update.action || "").toLowerCase();
+  if (action !== "add" && action !== "join") return;
   const chat = update.id;
   if (!chat || !chat.endsWith("@g.us")) return;
   for (const jid of update.participants) {
     if (digits(jid) === digits(sock.user?.id) || digits(jid) === digits(sock.user?.lid)) continue;
-    await new Promise(r => setTimeout(r, 1000));
+    await new Promise(r => setTimeout(r, 800));
     await sendWelcome(sock, chat, jid);
   }
 }
 
-// ✅ SELF-ATTACH - no sessionManager edit needed
+// ✅ FIX: Attach immediately + prevent double attach per sock
 function attach(sock) {
-  if (!sock || sock._wlcAttached) return;
+  if (!sock || !sock.ev) return;
+  if (sock._wlcAttached) return;
   sock._wlcAttached = true;
   sock.ev.on("group-participants.update", async (update) => {
     try { await onGroupUpdate(sock, update); } catch (e) { console.log("[WLC EV]", e.message); }
   });
-  console.log("[WLC] Listener attached ✅");
+  console.log("[WLC] Listener attached ✅ - Will send on join");
+  // Also try global sock for old code
+  global.sock = global.sock || sock;
 }
 
 module.exports = {
@@ -84,18 +92,15 @@ module.exports = {
   ownerOnly: false,
 
   attachEngine: attach,
+  attach: attach,
+  onGroupUpdate,
 
-  // ✅ THIS IS HOW IT LOADS WITH NO sessionManager EDIT
-  // sessionManager already calls onMessage for EVERY message.
-  // First message = attach listener, then joins work after that.
+  // Keep onMessage as BACKUP only - not main attach
   onMessage: async ({ sock, m, from }) => {
     try {
       attach(sock);
-
-      // Also catch join via stub message if it comes as a message
       if (m && from && String(from).endsWith("@g.us")) {
         const stub = m.messageStubType;
-        // 27 = GROUP_PARTICIPANT_ADD, 28 = GROUP_PARTICIPANT_REMOVE (Baileys stub)
         if (stub === 27 || stub === "GROUP_PARTICIPANT_ADD") {
           const params = m.messageStubParameters || [];
           for (const jid of params) {
@@ -107,8 +112,6 @@ module.exports = {
     } catch {}
   },
 
-  onGroupUpdate,
-
   execute: async (a, b, c) => {
     let sock, m, args, from, reply;
     if (a && a.sock) { ({ sock, m, args = [], from, reply } = a); }
@@ -116,13 +119,17 @@ module.exports = {
     if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
     const chat = from;
     if (!chat || !chat.endsWith("@g.us")) return reply("❌ Groups only.\nWelcome na auto - e go send by itself when person join.");
+    // TEST: Send welcome for YOU to test if it works
+    if (args[0]?.toLowerCase() === "test") {
+      await sendWelcome(sock, chat, m.sender);
+      return reply("✅ Test welcome sent! If you saw video, it works.");
+    }
     return reply(
       `🎉 *WELCOME - AUTO*\n\n` +
       `✅ Always ON\n` +
       `✅ No .wlc on / off\n` +
-      `✅ No .wlc @user\n` +
-      `✅ Go send to EVERY group - admin or non-admin\n` +
-      `✅ Go send immediately person join`
+      `✅ Go send to EVERY group\n` +
+      `✅ Test: .wlc test`
     );
   }
 };
