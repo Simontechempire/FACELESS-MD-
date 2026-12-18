@@ -1,11 +1,10 @@
+// Commands/gcanticall.js - .gcanticall on / off / status - No Hardcoded Number
 const fs = require("fs");
 const path = require("path");
 
 const DIR = "./database";
 
-function digits(v) {
-  return String(v || "").split(":")[0].replace(/\D/g, "");
-}
+function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
 function normList(list) {
   if (!Array.isArray(list)) return [];
   return list.map(x => digits(x));
@@ -55,37 +54,43 @@ async function getGroupInfo(sock, chat) {
   } catch { return { metadata: null, admins: new Set(), botAdmin: false }; }
 }
 
-// ===== FIX: Extract REAL caller from group call - c.from is GROUP, not caller =====
+// ─── OWNER CHECK - Same as mode.js, no hardcoded number ───
+function isMainOwner(ids, config) {
+  const list = [...(config?.mainOwner || []), process.env.MAIN_OWNER || "", process.env.OWNER_NUMBER || ""].map(digits).filter(Boolean);
+  for (const id of ids) if (list.includes(id)) return true;
+  return false;
+}
+function isPairedOwner(sock, ids) {
+  if (!sock?.user) return false;
+  return ids.has(digits(sock.user.id)) || (digits(sock.user.lid) && ids.has(digits(sock.user.lid)));
+}
+function isAnyOwner(sock, m, sender, config) {
+  if (m?.key?.fromMe || m?.fromMe) return true;
+  if (m?.isOwner) return true;
+  const ids = getAllSenderIds(m, sender);
+  return isPairedOwner(sock, ids) || isMainOwner(ids, config);
+}
+
 function extractCaller(c, chat) {
   const callerIds = new Set();
   const addId = (v) => {
     if (!v) return;
     const s = String(v);
-    if (s.endsWith("@g.us")) return; // Never treat group JID as caller
+    if (s.endsWith("@g.us")) return;
     if (s === chat) return;
     const d = digits(s);
     if (d) callerIds.add(d);
   };
-  // Baileys puts caller in MANY different fields depending on version
-  addId(c.caller);
-  addId(c.callerJid);
-  addId(c.peerJid);
-  addId(c.participant);
-  addId(c.initiator);
-  addId(c.from);
-  // participants can be string, object {id}, or {jid}
+  addId(c.caller); addId(c.callerJid); addId(c.peerJid); addId(c.participant); addId(c.initiator); addId(c.from);
   if (Array.isArray(c.participants)) {
     for (const p of c.participants) {
       if (typeof p === "string") addId(p);
       else if (p) { addId(p.id); addId(p.jid); addId(p.participant); addId(p.lid); }
     }
   }
-  // Some versions: c.chatId is caller for 1-1, group for GC - already excluded if @g.us
   addId(c.chatId);
-  // Return list + best single JID for rejectCall / mention
   let bestJid = c.caller || c.peerJid || c.participant || c.from;
   if (String(bestJid || "").endsWith("@g.us")) {
-    // If best is group, use first participant that is NOT group
     if (Array.isArray(c.participants)) {
       for (const p of c.participants) {
         const cand = typeof p === "string" ? p : (p?.id || p?.jid);
@@ -97,21 +102,19 @@ function extractCaller(c, chat) {
   return { callerIds, bestJid };
 }
 
-let engineAttached = false;
+// ✅ FIX: per-sock, not global boolean
+const attachedSocks = new WeakSet();
 function attachEngine(sock) {
-  if (!sock || engineAttached) return;
-  engineAttached = true;
+  if (!sock || attachedSocks.has(sock)) return;
+  attachedSocks.add(sock);
 
   sock.ev.on('call', async (calls) => {
     try {
       for (const c of calls) {
         try {
-          // Only incoming offer - don't reject already answered / ended calls
           if (c.status && c.status !== "offer" && c.status !== "ringing") continue;
-
           const isGroupCall = c.isGroup === true || !!c.groupJid || String(c.from || "").endsWith("@g.us") || String(c.groupJid || "").endsWith("@g.us") || String(c.chatId || "").endsWith("@g.us");
           if (!isGroupCall) continue;
-
           const chat = c.groupJid || c.chatId || c.from;
           if (!chat || !String(chat).endsWith("@g.us")) continue;
 
@@ -120,36 +123,25 @@ function attachEngine(sock) {
           const setting = db[chat];
           if (!setting?.enabled) continue;
 
-          // ===== FIX: Get REAL caller, not group JID =====
           const { callerIds, bestJid } = extractCaller(c, chat);
-
-          // SAFETY: If we cannot identify caller for sure, DO NOT REJECT.
-          // Old code rejected because it thought group JID = caller = non-admin.
-          // Now: unknown caller = allow, so admin never gets wrongly rejected.
-          if (!callerIds.size || !bestJid) {
-            console.log(`[GCANTICALL] Unknown caller in ${chat}, allowing to avoid rejecting admin. Raw: ${JSON.stringify(c).slice(0,300)}`);
-            continue;
-          }
+          if (!callerIds.size || !bestJid) continue;
 
           const callerDigits = digits(bestJid);
           if (!callerDigits) continue;
           if (callerDigits === digits(sock.user?.id)) continue;
-          if (callerIds.has("239166265317")) continue;
 
-          // Admin / Owner exempt - check ALL caller IDs vs ALL admin IDs
           const { metadata, admins } = await getGroupInfo(sock, chat);
           let isAdmin = false;
           for (const id of callerIds) if (admins.has(id)) isAdmin = true;
-
-          // ===== FIX: If ANY participant in the call is admin, allow =====
-          // Group call participants includes the caller + others. If admin dey inside,
-          // we must NOT reject, because we fit mistake admin for non-admin.
-          // Only reject when caller is CLEARLY single non-admin.
-          // If participants has >1 person and one is admin, allow.
           if (isAdmin) continue;
 
-          // Extra safety: If call has multiple participants and ANY is admin, allow
-          // (prevents rejecting admin who started call with others)
+          // Bot owner exempt too - no hardcoded number
+          const ownerList = [...(global.config?.mainOwner || []), process.env.MAIN_OWNER || "", process.env.OWNER_NUMBER || ""].map(digits).filter(Boolean);
+          if (callerIds.has(digits(sock.user?.id))) continue;
+          let isOwnerCaller = false;
+          for (const id of callerIds) if (ownerList.includes(id)) isOwnerCaller = true;
+          if (isOwnerCaller) continue;
+
           if (Array.isArray(c.participants) && c.participants.length > 1) {
             let anyAdminInCall = false;
             for (const p of c.participants) {
@@ -159,7 +151,6 @@ function attachEngine(sock) {
             if (anyAdminInCall) continue;
           }
 
-          // At this point: caller is SURELY non-admin, single caller, safe to reject
           try {
             await sock.rejectCall(c.id, bestJid);
             console.log(`[GCANTICALL] Rejected group call from ${callerDigits} in ${chat}`);
@@ -207,30 +198,24 @@ module.exports = {
       config = ctx.config; reply = ctx.reply || m?.reply; number = ctx.number;
     }
     if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
-    if (!config) config = { mainOwner: ["239166265317"] };
-    if (!config.mainOwner) config.mainOwner = ["239166265317"];
+    if (!config) config = { mainOwner: [] };
     if (!number) number = digits(sock.user?.id);
+
+    // Attach engine on first use too
+    attachEngine(sock);
 
     const chat = from;
     if (!chat || !chat.endsWith("@g.us")) return reply("❌ This command works inside groups only.");
 
-    let admins, botAdmin;
-    if (m?.isAdmin === true) {
-      const info = await getGroupInfo(sock, chat);
-      admins = info.admins; botAdmin = info.botAdmin;
-    } else {
-      const info = await getGroupInfo(sock, chat);
-      admins = info.admins; botAdmin = info.botAdmin;
-      const senderIds = getAllSenderIds(m, sender);
-      let isSenderAdmin = false;
-      for (const id of senderIds) if (admins.has(id)) isSenderAdmin = true;
-      const authorised = isSenderAdmin || isOwner || [...senderIds].some(id => normList(config?.mainOwner).includes(id) || id === "239166265317");
-      if (!authorised) return reply("⛔ Only group admins and bot owners can configure this.");
-    }
+    const info = await getGroupInfo(sock, chat);
+    const admins = info.admins; const botAdmin = info.botAdmin;
+    const senderIds = getAllSenderIds(m, sender);
+    let isSenderAdmin = false;
+    for (const id of senderIds) if (admins.has(id)) isSenderAdmin = true;
+    const authorised = isSenderAdmin || isAnyOwner(sock, m, sender, config) || isOwner;
+    if (!authorised) return reply("⛔ Only group admins and bot owners can configure this.");
 
-    const senderIdsForCheck = getAllSenderIds(m, sender);
-    const youAdmin = m?.isAdmin === true || [...senderIdsForCheck].some(id => admins.has(id));
-
+    const youAdmin = m?.isAdmin === true || [...senderIds].some(id => admins.has(id));
     const botId = digits(number);
     const db = load(botId);
     if (!db[chat]) db[chat] = { enabled: false };
