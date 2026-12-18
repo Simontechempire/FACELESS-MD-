@@ -1,6 +1,7 @@
+// Commands/setgcpfp.js - Change group picture - FIXED download + URL + viewOnce
 const { downloadMediaMessage } = require("@whiskeysockets/baileys");
+const axios = require("axios");
 function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
-function normList(list) { if (!Array.isArray(list)) return []; return list.map(x => digits(x)); }
 function getAllParticipantIds(p) {
   const ids = new Set();
   const add = (v) => { const d = digits(v); if (d) ids.add(d); };
@@ -33,8 +34,7 @@ function isAnyOwner(sock, m, sender, config) {
 async function getAdmins(sock, chat) {
   try {
     const metadata = await sock.groupMetadata(chat);
-    const admins = new Set();
-    let botAdmin = false;
+    const admins = new Set(); let botAdmin = false;
     const botIds = new Set([digits(sock.user?.id), digits(sock.user?.lid)]);
     for (const p of metadata.participants) {
       const pIds = getAllParticipantIds(p);
@@ -46,25 +46,18 @@ async function getAdmins(sock, chat) {
     return { admins, botAdmin, metadata };
   } catch { return { admins: new Set(), botAdmin: false, metadata: null }; }
 }
-
-// ✅ FIX: Get contextInfo from ANY message type, not just extendedText
 function getCtx(m) {
   const msg = m?.message || {};
-  return msg.extendedTextMessage?.contextInfo
-    || msg.imageMessage?.contextInfo
-    || msg.videoMessage?.contextInfo
-    || msg.documentMessage?.contextInfo
-    || msg.stickerMessage?.contextInfo
-    || msg.viewOnceMessage?.message?.imageMessage?.contextInfo
-    || msg.viewOnceMessageV2?.message?.imageMessage?.contextInfo
-    || {};
+  return msg.extendedTextMessage?.contextInfo || msg.imageMessage?.contextInfo || msg.videoMessage?.contextInfo || msg.documentMessage?.contextInfo || msg.stickerMessage?.contextInfo || msg.viewOnceMessage?.message?.imageMessage?.contextInfo || msg.viewOnceMessageV2?.message?.imageMessage?.contextInfo || {};
 }
-// ✅ FIX: Unwrap quoted image from viewOnce / normal
-function getQuotedImage(quotedMsg) {
+// ✅ FIX: Always unwrap to { imageMessage } - Baileys only understand this shape
+function unwrapImage(quotedMsg) {
   if (!quotedMsg) return null;
-  if (quotedMsg.imageMessage) return quotedMsg.imageMessage;
-  if (quotedMsg.viewOnceMessage?.message?.imageMessage) return quotedMsg.viewOnceMessage.message.imageMessage;
-  if (quotedMsg.viewOnceMessageV2?.message?.imageMessage) return quotedMsg.viewOnceMessageV2.message.imageMessage;
+  if (quotedMsg.imageMessage) return { imageMessage: quotedMsg.imageMessage };
+  if (quotedMsg.viewOnceMessage?.message?.imageMessage) return { imageMessage: quotedMsg.viewOnceMessage.message.imageMessage };
+  if (quotedMsg.viewOnceMessageV2?.message?.imageMessage) return { imageMessage: quotedMsg.viewOnceMessageV2.message.imageMessage };
+  if (quotedMsg.viewOnceMessageV2Extension?.message?.imageMessage) return { imageMessage: quotedMsg.viewOnceMessageV2Extension.message.imageMessage };
+  if (quotedMsg.ephemeralMessage?.message?.imageMessage) return { imageMessage: quotedMsg.ephemeralMessage.message.imageMessage };
   return null;
 }
 function getOwnImage(m) {
@@ -72,6 +65,7 @@ function getOwnImage(m) {
   if (msg.imageMessage) return msg.imageMessage;
   if (msg.viewOnceMessage?.message?.imageMessage) return msg.viewOnceMessage.message.imageMessage;
   if (msg.viewOnceMessageV2?.message?.imageMessage) return msg.viewOnceMessageV2.message.imageMessage;
+  if (msg.ephemeralMessage?.message?.imageMessage) return msg.ephemeralMessage.message.imageMessage;
   return null;
 }
 
@@ -95,53 +89,51 @@ module.exports = {
     let isSenderAdmin = false;
     if (m?.isAdmin === true) isSenderAdmin = true;
     else { for (const id of senderIds) if (admins.has(id)) isSenderAdmin = true; }
-    if (!isSenderAdmin && !isAnyOwner(sock, m, sender, config)) {
-      return reply("⛔ Only group admins and bot owners can use this.");
-    }
+    if (!isSenderAdmin && !isAnyOwner(sock, m, sender, config)) return reply("⛔ Only group admins and bot owners can use this.");
     if (!metadata) return reply("❌ Could not load group info. Try again.");
     if (!botAdmin) return reply("❌ Bot must be admin to change group picture.");
 
     const ctx = getCtx(m);
     const quotedMsg = ctx?.quotedMessage;
-    const quotedImage = getQuotedImage(quotedMsg);
+    const unwrappedQuoted = unwrapImage(quotedMsg);
     const ownImage = getOwnImage(m);
-    let isQuoted = !!quotedImage;
-    let isOwn = !!ownImage;
-    if (!isQuoted && !isOwn) {
-      return reply("❌ Usage: Send / reply to an image with `.setgcpfp`\nExample: Reply to image + type `.setgcpfp`");
+    const urlArg = args[0] || "";
+
+    if (!unwrappedQuoted && !ownImage && !urlArg.startsWith("http")) {
+      return reply("❌ Usage:\n• Send image + `.setgcpfp`\n• Reply to image + `.setgcpfp`\n• `.setgcpfp https://image-link.jpg`");
     }
     try {
       let buffer = null;
-      // ✅ FIXED: logger + reuploadRequest must be in 3rd arg, not 4th
-      const dlOpts = { logger: sock.logger || { child: () => ({ level: "silent" }), level: "silent" }, reuploadRequest: sock.updateMediaMessage };
-      if (isQuoted) {
+      const dlOpts = { logger: sock.logger || { level: "silent" }, reuploadRequest: sock.updateMediaMessage };
+
+      if (urlArg.startsWith("http")) {
+        await reply("⏳ Downloading image from link...");
+        const r = await axios.get(urlArg, { responseType: "arraybuffer", timeout: 30000, headers: { "User-Agent": "Mozilla/5.0" } });
+        buffer = Buffer.from(r.data);
+      } else if (unwrappedQuoted) {
+        // ✅ FIX: Use participantAlt too, and fromMe check with digits
         const qParticipant = ctx.participant || ctx.participantAlt || sender;
-        const qIsFromMe = qParticipant === sock.user?.id || digits(qParticipant) === digits(sock.user?.id) || digits(qParticipant) === digits(sock.user?.lid);
-        const fullQuoted = { ...quotedMsg };
-        if (!fullQuoted.imageMessage && quotedImage) fullQuoted.imageMessage = quotedImage;
+        const qIsFromMe = digits(qParticipant) === digits(sock.user?.id) || digits(qParticipant) === digits(sock.user?.lid);
         buffer = await downloadMediaMessage(
-          {
-            key: {
-              remoteJid: chat,
-              id: ctx.stanzaId,
-              participant: qParticipant,
-              participantAlt: ctx.participantAlt,
-              fromMe: qIsFromMe
-            },
-            message: fullQuoted
-          },
-          "buffer",
-          dlOpts
+          { key: { remoteJid: chat, id: ctx.stanzaId, participant: qParticipant, participantAlt: ctx.participantAlt, fromMe: qIsFromMe }, message: unwrappedQuoted },
+          "buffer", dlOpts
         );
       } else {
+        // Own image - pass m directly, Baileys go unwrap am itself
         buffer = await downloadMediaMessage(m, "buffer", dlOpts);
       }
-      if (!buffer || !Buffer.from(buffer).length) return reply("❌ Failed to download image. Try again.");
-      await sock.updateProfilePicture(chat, Buffer.from(buffer));
+
+      if (!buffer || !Buffer.from(buffer).length) return reply("❌ Failed to download image. Send image again, no be view-once wey don expire.");
+      buffer = Buffer.from(buffer);
+      // WhatsApp reject > 5MB pfp sometimes
+      if (buffer.length > 5 * 1024 * 1024) return reply("❌ Image too big (>5MB). Use smaller image.");
+
+      await sock.updateProfilePicture(chat, buffer);
       return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃ ✅ *GROUP PICTURE UPDATED*\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ *${metadata.subject}*\n┃ ╼⟡ Group picture changed successfully!\n┗━━━━━━━━━━━━━━━━━❍`);
     } catch (e) {
       console.log("[SETGCPPF ERROR]", e?.message || e);
-      return reply("❌ Failed to change group picture. Make sure bot is admin and image is valid.");
+      // ✅ Show real error, no hide am
+      return reply(`❌ Failed to change group picture.\nReason: ${e?.message || e}\n\nCheck:\n• Bot na admin?\n• Image na real JPG/PNG? (no be sticker / webp)\n• Try send image again + .setgcpfp`);
     }
   }
 };
