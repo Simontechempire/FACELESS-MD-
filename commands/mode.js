@@ -50,7 +50,7 @@ function isAnyOwner(sock, m, sender, config) {
 
 module.exports = {
   name: "mode",
-  aliases: ["setmode", "botmode"],
+aliases: ["setmode", "botmode", "modeset", "changemode"],
   desc: "Change bot mode public/private/self",
   category: "Bot",
   ownerOnly: true,
