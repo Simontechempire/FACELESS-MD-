@@ -12,7 +12,8 @@ function load() {
       prefix: ".", mode: "public", autoread: false, autostatus: false,
       autolike: false, autoreact: false, antibot: false, antilink: false,
       welcome: false, goodbye: false, botName: "FACELESS X MD",
-      botBio: "FACELESS X MD - Multi Session Bot", ownerNumber: ""
+      botBio: "FACELESS X MD - Multi Session Bot", ownerNumber: "",
+      fixit: false
     };
   }
 }
@@ -20,12 +21,21 @@ function save(d) { fs.mkdirSync("./database", { recursive: true }); fs.writeFile
 function syncToGlobal(db) {
   try {
     global.db = global.db || {}; global.db.settings = global.db.settings || {};
-    if (db.prefix) global.db.settings.prefix = db.prefix;
-    globalThis.botSettings = db; globalThis.botPrefix = db.prefix;
+    global.db.settings.prefix = db.prefix;
+    globalThis.botSettings = db;
+    globalThis.botPrefix = db.prefix;
+    global.prefix = db.prefix;
+    global.PREFIX = db.prefix;
+    if (global.config) global.config.prefix = db.prefix;
+    if (globalThis.config) globalThis.config.prefix = db.prefix;
+    if (global.botConfig) global.botConfig.prefix = db.prefix;
+    if (global.settings) global.settings.prefix = db.prefix;
+    process.env.BOT_PREFIX = db.prefix;
+    process.env.PREFIX = db.prefix;
   } catch {}
 }
 
-// ─── OWNER CHECK - Same as grouplink, no hardcoded number ───
+// ─── OWNER CHECK - Same as mode.js, no hardcoded number ───
 function getSenderIds(m, sender) {
   const s = new Set();
   const add = (v) => { const d = digits(v); if (d) s.add(d); };
@@ -85,8 +95,8 @@ module.exports = {
         `┗━━━━━━━━━━━━━━━━━❍\n` +
         `┃✧ *Current Prefix*\n` +
         `┃ ╼⟡ Prefix: *${db.prefix}*\n` +
-        `┃ ╼⟡ Change: .prefix !\n` +
-        `┃ ╼⟡ Example: .prefix $\n` +
+        `┃ ╼⟡ Change: ${db.prefix}prefix !\n` +
+        `┃ ╼⟡ Example: ${db.prefix}prefix $\n` +
         `┗━━━━━━━━━━━━━━━━━❍`
       );
     }
@@ -98,7 +108,7 @@ module.exports = {
         `┃💨  🔥 *PREFIX FAILED* 🔥\n` +
         `┗━━━━━━━━━━━━━━━━━❍\n` +
         `┃✧ *Prefix too long*\n` +
-        `┃ ╼⟡ Use 1 char like: .prefix !\n` +
+        `┃ ╼⟡ Use 1 char like: ${db.prefix}prefix !\n` +
         `┗━━━━━━━━━━━━━━━━━❍`
       );
     }
@@ -106,6 +116,7 @@ module.exports = {
     const old = db.prefix;
     db.prefix = value;
     save(db); syncToGlobal(db);
+    if (config) config.prefix = value;
 
     return reply(
       `┏━━━━━━━━━━━━━━━━━❍\n` +
@@ -116,6 +127,7 @@ module.exports = {
       `┃ ╼⟡ New: *${value}*\n` +
       `┃ ╼⟡ Now use: ${value}menu\n` +
       `┃ ╼⟡ Example: ${value}ping\n` +
+      `┃ ╼⟡ Old prefix *${old}* go stop work now\n` +
       `┗━━━━━━━━━━━━━━━━━❍`
     );
   }
