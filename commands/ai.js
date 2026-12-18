@@ -1,29 +1,48 @@
+// Commands/ai.js - AI with Groq - 30 cmds - Fixed models + key
 const axios = require("axios");
-// PUT YOUR GROQ KEY IN .env ONLY - never hardcode am for file
-// .env: GROQ_API_KEY=gsk_xxxx
-const GROQ_KEY = process.env.GROQ_API_KEY || "";
-const MODEL = process.env.GROQ_MODEL || "llama-3.1-8b-instant";
-const FALLBACK_MODEL = "llama-3.3-70b-versatile";
+
+// ─── FIX: Read key + model EVERY time, not once at top ───
+function getKey() { return process.env.GROQ_API_KEY || globalThis.GROQ_API_KEY || ""; }
+const FALLBACK_MODELS = [
+  process.env.GROQ_MODEL || "openai/gpt-oss-20b",
+  "openai/gpt-oss-20b",
+  "openai/gpt-oss-120b",
+  "qwen/qwen3-32b"
+];
+
 async function groq(prompt, system = "You are FACELESS X MD, a helpful WhatsApp bot. Reply short, clear, in simple English. Use emojis.") {
-  const call = async (model) => {
-    const r = await axios.post("https://api.groq.com/openai/v1/chat/completions", {
-      model,
-      messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
-      temperature: 0.7,
-      max_tokens: 800
-    }, { headers: { Authorization: `Bearer ${GROQ_KEY}`, "Content-Type": "application/json" }, timeout: 30000 });
-    return r.data.choices[0].message.content.trim();
-  };
-  try { return await call(MODEL); }
-  catch (e) {
-    // If model deprecated / not found, try fallback once
-    if (e.response?.status === 400 || e.response?.status === 404) return await call(FALLBACK_MODEL);
-    throw e;
+  const key = getKey();
+  if (!key) throw new Error("NO_GROQ_KEY");
+
+  let lastError = null;
+  for (const model of [...new Set(FALLBACK_MODELS)]) {
+    try {
+      const r = await axios.post("https://api.groq.com/openai/v1/chat/completions", {
+        model,
+        messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
+        temperature: 0.7,
+        max_tokens: 800
+      }, { headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, timeout: 30000 });
+      const out = r.data?.choices?.[0]?.message?.content?.trim();
+      if (!out) continue;
+      console.log(`[AI OK] Model: ${model}`);
+      return out;
+    } catch (e) {
+      lastError = e;
+      const status = e.response?.status;
+      console.log(`[AI FAIL] ${model} -> ${status} ${e.response?.data?.error?.message || e.message}`);
+      if (status === 401) throw new Error("INVALID_GROQ_KEY");
+      if (status === 404 || status === 400) continue; // Model dead -> try next
+      if (status === 429) throw new Error("GROQ_RATE_LIMIT");
+    }
   }
+  throw lastError || new Error("GROQ_ALL_FAILED");
 }
+
 module.exports = {
   name: "ai",
-  aliases: ["gpt", "chat", "ask", "groq"],
+  // FIX: Removed "chat" alias - it was clashing with chatbot.js
+  aliases: ["gpt", "ask", "groq"],
   desc: "AI cmds with Groq - 30 cmds",
   category: "AI",
   ownerOnly: false,
@@ -32,13 +51,15 @@ module.exports = {
     if (a && a.sock) { ({ sock, m, args = [], from, reply } = a); }
     else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; reply = ctx.reply || m?.reply; }
     if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
+
     const sub = (args[0] || "list").toLowerCase();
     const text = args.slice(1).join(" ");
-    const list = `┏━━━━━━━━━━━━━━━━━❍\n┃ 🤖 *AI MENU - 30 CMDS*\n┃ ✧ *FACELESS X MD - GROQ*\n┗━━━━━━━━━━━━━━━━━❍\n┃\n┃ *💬 CHAT*\n┃ ├╼⟡ .ai ai <q>\n┃ ├╼⟡ .ai gpt <q>\n┃ ├╼⟡ .ai chat <q>\n┃ ├╼⟡ .ai ask <q>\n┃ ├╼⟡ .ai explain <topic>\n┃\n┃ *✍️ WRITE*\n┃ ├╼⟡ .ai story <topic>\n┃ ├╼⟡ .ai poem <topic>\n┃ ├╼⟡ .ai essay <topic>\n┃ ├╼⟡ .ai caption <topic>\n┃ ├╼⟡ .ai letter <topic>\n┃ ├╼⟡ .ai email <topic>\n┃ ├╼⟡ .ai cv <name>\n┃ ├╼⟡ .ai business <idea>\n┃\n┃ *💻 CODE*\n┃ ├╼⟡ .ai code <task>\n┃ ├╼⟡ .ai debug <code>\n┃ ├╼⟡ .ai summarize <text>\n┃ ├╼⟡ .ai translate2 <text>\n┃\n┃ *🎉 FUN AI*\n┃ ├╼⟡ .ai roast2 @user\n┃ ├╼⟡ .ai pickup\n┃ ├╼⟡ .ai song2 <topic>\n┃ ├╼⟡ .ai rap <topic>\n┃ ├╼⟡ .ai joke2\n┃\n┃ *🧠 HELP*\n┃ ├╼⟡ .ai advice <topic>\n┃ ├╼⟡ .ai idea <topic>\n┃ ├╼⟡ .ai name <topic>\n┃ ├╼⟡ .ai quiz <topic>\n┃ ├╼⟡ .ai test <topic>\n┃ ├╼⟡ .ai tutor <topic>\n┃\n┃ *🖼️ IMAGE PROMPT (text only)*\n┃ ├╼⟡ .ai imagine <prompt> - Describe image\n┃ └╼⟡ .ai image <prompt> - Describe image\n┗━━━━━━━━━━━━━━━━━❍\n┃ ⚠️ .ai imagine NO generate real image - e only write prompt for image generator\n┗━━━━━━━━━━━━━━━━━❍`;
+    const list = `┏━━━━━━━━━━━━━━━━━❍\n┃ 🤖 *AI MENU - 30 CMDS*\n┃ ✧ *FACELESS X MD - GROQ*\n┗━━━━━━━━━━━━━━━━━❍\n┃\n┃ *💬 CHAT*\n┃ ├╼⟡ .ai ai <q>\n┃ ├╼⟡ .ai gpt <q>\n┃ ├╼⟡ .ai chat <q>\n┃ ├╼⟡ .ai ask <q>\n┃ ├╼⟡ .ai explain <topic>\n┃\n┃ *✍️ WRITE*\n┃ ├╼⟡ .ai story <topic>\n┃ ├╼⟡ .ai poem <topic>\n┃ ├╼⟡ .ai essay <topic>\n┃ ├╼⟡ .ai caption <topic>\n┃ ├╼⟡ .ai letter <topic>\n┃ ├╼⟡ .ai email <topic>\n┃ ├╼⟡ .ai cv <name>\n┃ ├╼⟡ .ai business <idea>\n┃\n┃ *💻 CODE*\n┃ ├╼⟡ .ai code <task>\n┃ ├╼⟡ .ai debug <code>\n┃ ├╼⟡ .ai summarize <text>\n┃ ├╼⟡ .ai translate2 <text>\n┃\n┃ *🎉 FUN AI*\n┃ ├╼⟡ .ai roast2 @user\n┃ ├╼⟡ .ai pickup\n┃ ├╼⟡ .ai song2 <topic>\n┃ ├╼⟡ .ai rap <topic>\n┃ ├╼⟡ .ai joke2\n┃\n┃ *🧠 HELP*\n┃ ├╼⟡ .ai advice <topic>\n┃ ├╼⟡ .ai idea <topic>\n┃ ├╼⟡ .ai name <topic>\n┃ ├╼⟡ .ai quiz <topic>\n┃ ├╼⟡ .ai test <topic>\n┃ ├╼⟡ .ai tutor <topic>\n┃\n┃ *🖼️ IMAGE PROMPT (text only)*\n┃ ├╼⟡ .ai imagine <prompt> - Describe image\n┃ └╼⟡ .ai image <prompt> - Describe image\n┗━━━━━━━━━━━━━━━━━❍\n┃ ⚠️ .ai imagine NO generate real image - only write prompt for image generator\n┗━━━━━━━━━━━━━━━━━❍`;
+
     if (sub === "list" || sub === "help") return reply(list);
     if (!text && !["pickup", "joke2"].includes(sub)) return reply(`Usage: .ai ${sub} <your text>\n\n${list}`);
-    // FIX: Fail fast if no key - don't try fake key
-    if (!GROQ_KEY) return reply("❌ No GROQ key.\n1. Go to console.groq.com\n2. Create API key\n3. Put in .env: GROQ_API_KEY=gsk_...\n4. Restart bot\n⚠️ Never paste key inside file - use .env only.");
+    if (!getKey()) return reply("❌ No GROQ key.\n1. Go to console.groq.com\n2. Create API key\n3. Put in .env: GROQ_API_KEY=gsk_...\n4. Restart bot\n⚠️ Never paste key inside file - use .env only.");
+
     try {
       await reply("⏳ Thinking...");
       let prompt = "", system = undefined;
@@ -69,12 +90,15 @@ module.exports = {
       else if (sub === "tutor") prompt = `Teach me like a teacher, step by step, simple: ${text}`;
       else if (sub === "imagine" || sub === "image") prompt = `Describe an image in detail for AI image generator: ${text}. No real image, only description.`;
       else return reply(`❌ Unknown AI.\n${list}`);
+
       const out = await groq(prompt, system);
-      // FIX: If imagine/image, tell truth - no real image
       if (sub === "imagine" || sub === "image") return reply(`🖼️ *IMAGE PROMPT (text only)*\n\n${out}\n\n⚠️ Copy this prompt to an image generator to get real image.`);
       return reply(`🤖 *FACELESS X AI*\n\n${out}`);
     } catch (e) {
       console.log("[GROQ ERROR]", e.response?.data || e.message);
+      if (e.message === "INVALID_GROQ_KEY") return reply("❌ Groq key invalid. Get new key at console.groq.com, put in .env, restart.");
+      if (e.message === "GROQ_RATE_LIMIT") return reply("❌ Groq rate limit, wait 1 min and try again.");
+      if (e.message === "NO_GROQ_KEY") return reply("❌ No GROQ key in .env");
       return reply(`❌ Groq error: ${e.response?.data?.error?.message || e.message}\nCheck your GROQ_API_KEY in .env`);
     }
   }
