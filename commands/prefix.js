@@ -64,7 +64,14 @@ module.exports = {
 
     // ✅ Owner only - No hardcoded number
     if (!isAnyOwner(sock, m, sender, config)) {
-      return reply("🔐 Owner only! Only bot owner can change prefix. 👑");
+      return reply(
+        `┏━━━━━━━━━━━━━━━━━❍\n` +
+        `┃💨  🔥 *OWNER ONLY* 🔥\n` +
+        `┗━━━━━━━━━━━━━━━━━❍\n` +
+        `┃✧ Only bot owner can change prefix.\n` +
+        `┃ ╼⟡ 👑 You are not owner\n` +
+        `┗━━━━━━━━━━━━━━━━━❍`
+      );
     }
 
     const db = load();
@@ -73,22 +80,43 @@ module.exports = {
     // .prefix - Show current
     if (!args[0]) {
       return reply(
-        `🔣 *CURRENT PREFIX*\n\n` +
-        `Prefix: *${db.prefix}*\n\n` +
-        `Change it:\n` +
-        `.prefix !\n` +
-        `.prefix $\n` +
-        `.prefix #`
+        `┏━━━━━━━━━━━━━━━━━❍\n` +
+        `┃💨  🔥 *PREFIX* 🔥\n` +
+        `┗━━━━━━━━━━━━━━━━━❍\n` +
+        `┃✧ *Current Prefix*\n` +
+        `┃ ╼⟡ Prefix: *${db.prefix}*\n` +
+        `┃ ╼⟡ Change: .prefix !\n` +
+        `┃ ╼⟡ Example: .prefix $\n` +
+        `┗━━━━━━━━━━━━━━━━━❍`
       );
     }
 
-    // .botsettings prefix ! - Also works if loader passes sub-cmd
     const value = args[0];
-    if (value.length > 3) return reply("❌ Prefix too long. Use 1 char like: `.prefix !`");
+    if (value.length > 3) {
+      return reply(
+        `┏━━━━━━━━━━━━━━━━━❍\n` +
+        `┃💨  🔥 *PREFIX FAILED* 🔥\n` +
+        `┗━━━━━━━━━━━━━━━━━❍\n` +
+        `┃✧ *Prefix too long*\n` +
+        `┃ ╼⟡ Use 1 char like: .prefix !\n` +
+        `┗━━━━━━━━━━━━━━━━━❍`
+      );
+    }
 
+    const old = db.prefix;
     db.prefix = value;
     save(db); syncToGlobal(db);
 
-    return reply(`✅ *PREFIX CHANGED*\n\nOld: ${global.db?.settings?.prefix || "."}\nNew: *${value}*\n\nNow use: ${value}menu\nExample: ${value}ping`);
+    return reply(
+      `┏━━━━━━━━━━━━━━━━━❍\n` +
+      `┃💨  🔥 *PREFIX CHANGED* 🔥\n` +
+      `┗━━━━━━━━━━━━━━━━━❍\n` +
+      `┃✧ *Prefix Updated*\n` +
+      `┃ ╼⟡ Old: ${old}\n` +
+      `┃ ╼⟡ New: *${value}*\n` +
+      `┃ ╼⟡ Now use: ${value}menu\n` +
+      `┃ ╼⟡ Example: ${value}ping\n` +
+      `┗━━━━━━━━━━━━━━━━━❍`
+    );
   }
 };
