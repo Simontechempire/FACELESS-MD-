@@ -1,159 +1,447 @@
-// Commands/vv.js - View Once Opener - NEW Baileys + OWNER ONLY
-const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 
-function toSC(s) {
-  const mp = { a: 'ᴀ', b: 'ʙ', c: 'ᴄ', d: 'ᴅ', e: 'ᴇ', f: 'ғ', g: 'ɢ', h: 'ʜ', i: 'ɪ', j: 'ᴊ', k: 'ᴋ', l: 'ʟ', m: 'ᴍ', n: 'ɴ', o: 'ᴏ', p: 'ᴘ', q: 'ǫ', r: 'ʀ', s: 'ꜱ', t: 'ᴛ', u: 'ᴜ', v: 'ᴠ', w: 'ᴡ', x: 'x', y: 'ʏ', z: 'ᴢ' };
-  return String(s).toLowerCase().split('').map(c => mp[c] || c).join('');
-}
-function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
+// Commands/vv.js
+// FACELESS - VIEW ONCE OPENER
+// Compatible with Baileys 6.x and 7.x using dynamic import.
+// Supports quoted view-once and normal image/video/audio messages.
 
-function isOwnerCheck(sock, m, sender, isOwner, config) {
-  if (isOwner) return true;
-  if (m?.key?.fromMe || m?.fromMe) return true;
-  if (m?.isOwner) return true;
-  const ids = [digits(sender), digits(m?.sender), digits(m?.key?.participant)];
-  const botIds = [digits(sock?.user?.id), digits(sock?.user?.lid)].filter(Boolean);
-  if (ids.some(id => botIds.includes(id))) return true;
-  const main = [...(config?.mainOwner || []), process.env.MAIN_OWNER, process.env.OWNER_NUMBER].map(digits).filter(Boolean);
-  if (ids.some(id => main.includes(id))) return true;
-  return false;
-}
+let baileysModulePromise;
 
-// ─── Unwrap ONLY to CHECK type, NOT to download ───
-function unwrap(msg) {
-  let q = msg;
-  for (let i = 0; i < 6; i++) {
-    if (!q) break;
-    if (q.ephemeralMessage) q = q.ephemeralMessage.message;
-    else if (q.viewOnceMessage) q = q.viewOnceMessage.message;
-    else if (q.viewOnceMessageV2) q = q.viewOnceMessageV2.message;
-    else if (q.viewOnceMessageV2Extension) q = q.viewOnceMessageV2Extension.message;
-    else if (q.documentWithCaptionMessage) q = q.documentWithCaptionMessage.message;
-    else break;
+function getBaileys() {
+  if (!baileysModulePromise) {
+    baileysModulePromise = import("@whiskeysockets/baileys");
   }
-  return q;
+  return baileysModulePromise;
 }
 
-async function streamToBuffer(stream) {
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return Buffer.concat(chunks);
+function toSC(value) {
+  const mp = {
+    a:"ᴀ",b:"ʙ",c:"ᴄ",d:"ᴅ",e:"ᴇ",f:"ғ",g:"ɢ",h:"ʜ",
+    i:"ɪ",j:"ᴊ",k:"ᴋ",l:"ʟ",m:"ᴍ",n:"ɴ",o:"ᴏ",p:"ᴘ",
+    q:"ǫ",r:"ʀ",s:"ꜱ",t:"ᴛ",u:"ᴜ",v:"ᴠ",w:"ᴡ",x:"x",
+    y:"ʏ",z:"ᴢ"
+  };
+
+  return String(value)
+    .toLowerCase()
+    .split("")
+    .map(char => mp[char] || char)
+    .join("");
 }
+
+function digits(value) {
+  return String(value || "").split(":")[0].replace(/\D/g, "");
+}
+
+function normalizeOwners(value) {
+  if (!value) return [];
+  return (Array.isArray(value) ? value : [value])
+    .map(digits)
+    .filter(Boolean);
+}
+
+function isOwnerCheck(sock, m, sender, isOwner, config = {}) {
+  if (isOwner === true || m?.isOwner === true) return true;
+  if (m?.key?.fromMe || m?.fromMe) return true;
+
+  const senderIds = [
+    digits(sender),
+    digits(m?.sender),
+    digits(m?.key?.participant),
+    digits(m?.key?.remoteJid)
+  ].filter(Boolean);
+
+  const botIds = [
+    digits(sock?.user?.id),
+    digits(sock?.user?.lid),
+    digits(sock?.user?.jid)
+  ].filter(Boolean);
+
+  if (senderIds.some(id => botIds.includes(id))) return true;
+
+  const configuredOwners = [
+    ...normalizeOwners(config?.mainOwner),
+    ...normalizeOwners(config?.ownerNumber),
+    ...normalizeOwners(config?.ownerNumbers),
+    ...normalizeOwners(config?.owners),
+    ...normalizeOwners(process.env.MAIN_OWNER),
+    ...normalizeOwners(process.env.OWNER_NUMBER)
+  ];
+
+  return senderIds.some(id => configuredOwners.includes(id));
+}
+
+// Unwrap WhatsApp message containers without modifying the original object.
+function unwrapMessage(message) {
+  let current = message;
+
+  for (let i = 0; i < 12; i++) {
+    if (!current || typeof current !== "object") break;
+
+    const wrapper =
+      current.ephemeralMessage?.message ||
+      current.viewOnceMessage?.message ||
+      current.viewOnceMessageV2?.message ||
+      current.viewOnceMessageV2Extension?.message ||
+      current.documentWithCaptionMessage?.message ||
+      current.editedMessage?.message;
+
+    if (!wrapper) break;
+    current = wrapper;
+  }
+
+  return current;
+}
+
+function getMedia(message) {
+  const content = unwrapMessage(message);
+  if (!content) return null;
+
+  for (const type of ["image", "video", "audio"]) {
+    const key = `${type}Message`;
+
+    if (content[key]) {
+      return {
+        type,
+        message: content[key],
+        content
+      };
+    }
+  }
+
+  return null;
+}
+
+function getContextInfo(message) {
+  const content = unwrapMessage(message);
+  if (!content) return null;
+
+  const possible = [
+    content.extendedTextMessage?.contextInfo,
+    content.imageMessage?.contextInfo,
+    content.videoMessage?.contextInfo,
+    content.audioMessage?.contextInfo,
+    content.documentMessage?.contextInfo,
+    content.stickerMessage?.contextInfo,
+    content.buttonsResponseMessage?.contextInfo,
+    content.listResponseMessage?.contextInfo,
+    content.templateButtonReplyMessage?.contextInfo
+  ];
+
+  return possible.find(Boolean) || null;
+}
+
+function streamToBuffer(stream) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const chunks = [];
+
+      for await (const chunk of stream) {
+        chunks.push(Buffer.from(chunk));
+      }
+
+      resolve(Buffer.concat(chunks));
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+function makeQuotedMessage(m, ctxInfo) {
+  const chat = m?.key?.remoteJid || m?.chat || m?.from;
+
+  // Best source: original quoted protobuf message.
+  if (ctxInfo?.quotedMessage) {
+    return {
+      message: ctxInfo.quotedMessage,
+      key: {
+        remoteJid: chat,
+        id: ctxInfo.stanzaId,
+        participant: ctxInfo.participant,
+        fromMe: false
+      }
+    };
+  }
+
+  // Handler may attach a full quoted WAMessage.
+  const quoted = m?.quoted;
+
+  if (quoted?.message && quoted?.key) {
+    return {
+      message: quoted.message,
+      key: quoted.key
+    };
+  }
+
+  if (quoted?.message) {
+    return {
+      message: quoted.message,
+      key: quoted.key || {
+        remoteJid: chat,
+        id: quoted.id || quoted.key?.id,
+        participant: quoted.participant,
+        fromMe: false
+      }
+    };
+  }
+
+  // Some handlers expose the quoted message body directly.
+  if (quoted?.msg) {
+    const msg = quoted.msg;
+
+    if (
+      msg.imageMessage ||
+      msg.videoMessage ||
+      msg.audioMessage ||
+      msg.viewOnceMessage ||
+      msg.viewOnceMessageV2
+    ) {
+      return {
+        message: msg,
+        key: quoted.key || {
+          remoteJid: chat,
+          id: quoted.id,
+          participant: quoted.participant,
+          fromMe: false
+        }
+      };
+    }
+
+    // Baileys handlers sometimes expose imageMessage/videoMessage directly.
+    if (msg.mimetype || msg.mediaKey) {
+      const type = String(msg.mimetype || "").startsWith("video/")
+        ? "video"
+        : String(msg.mimetype || "").startsWith("audio/")
+          ? "audio"
+          : "image";
+
+      return {
+        message: { [`${type}Message`]: msg },
+        key: quoted.key || {
+          remoteJid: chat,
+          id: quoted.id,
+          participant: quoted.participant,
+          fromMe: false
+        }
+      };
+    }
+  }
+
+  // Direct raw message content.
+  if (
+    quoted?.imageMessage ||
+    quoted?.videoMessage ||
+    quoted?.audioMessage ||
+    quoted?.viewOnceMessage ||
+    quoted?.viewOnceMessageV2
+  ) {
+    return {
+      message: quoted,
+      key: quoted.key || {
+        remoteJid: chat,
+        id: quoted.id,
+        participant: quoted.participant,
+        fromMe: false
+      }
+    };
+  }
+
+  return null;
+}
+
+async function downloadQuotedMedia(baileys, quotedMessage, media) {
+  const { downloadContentFromMessage, downloadMediaMessage } = baileys;
+
+  let lastError;
+
+  // Method 1: download the actual media object from the unwrapped message.
+  if (typeof downloadContentFromMessage === "function") {
+    try {
+      const stream = await downloadContentFromMessage(
+        media.message,
+        media.type
+      );
+
+      const buffer = await streamToBuffer(stream);
+
+      if (buffer.length > 0) return buffer;
+    } catch (error) {
+      lastError = error;
+      console.log("[VV] Stream download failed:", error.message);
+    }
+  }
+
+  // Method 2: Baileys full-message downloader.
+  if (
+    typeof downloadMediaMessage === "function" &&
+    quotedMessage?.key?.id &&
+    quotedMessage?.key?.remoteJid
+  ) {
+    try {
+      const buffer = await downloadMediaMessage(
+        {
+          key: quotedMessage.key,
+          message: quotedMessage.message
+        },
+        "buffer",
+        {},
+        {
+          logger: console,
+          reuploadRequest: async message => {
+            if (typeof sockUpdateMediaMessage === "function") {
+              return sockUpdateMediaMessage(message);
+            }
+            throw new Error("Media reupload is unavailable.");
+          }
+        }
+      );
+
+      if (Buffer.isBuffer(buffer) && buffer.length > 0) return buffer;
+    } catch (error) {
+      lastError = error;
+      console.log("[VV] Full-message download failed:", error.message);
+    }
+  }
+
+  throw lastError || new Error("Baileys could not download this media.");
+}
+
+// Set by execute before the fallback downloader runs.
+let sockUpdateMediaMessage = null;
 
 module.exports = {
   name: "vv",
   aliases: ["viewonce", "vo"],
-  desc: "Open view once message - Owner Only",
+  desc: "Open quoted view-once or normal media - Owner Only",
   category: "Download",
   ownerOnly: true,
+
   execute: async (a, b, c) => {
     let sock, m, args, from, sender, reply, isOwner, config;
-    if (a && a.sock) { ({ sock, m, args = [], from, sender, reply, isOwner, config } = a); }
-    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; reply = ctx.reply || m?.reply; isOwner = ctx.isOwner; config = ctx.config; }
-    if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
-    if (!config) config = { mainOwner: [] };
 
-    if (!isOwnerCheck(sock, m, sender, isOwner, config)) {
-      return reply(`> ${toSC('Owner only')}`);
+    if (a && a.sock) {
+      ({ sock, m, args = [], from, sender, reply, isOwner, config } = a);
+    } else {
+      sock = a;
+      m = b;
+
+      const ctx = c || {};
+
+      args = ctx.args || [];
+      from = ctx.from || m?.key?.remoteJid || m?.chat || m?.from;
+      sender = ctx.sender || m?.sender;
+      reply = ctx.reply || m?.reply;
+      isOwner = ctx.isOwner;
+      config = ctx.config;
+    }
+
+    if (!sock || !m || !from) {
+      return;
+    }
+
+    if (!reply) {
+      reply = text =>
+        sock.sendMessage(from, { text: String(text) }, { quoted: m });
+    }
+
+    if (!isOwnerCheck(sock, m, sender, isOwner, config || {})) {
+      return reply(`> ${toSC("Owner only")}`);
     }
 
     try {
-      // ─── GET QUOTED - ALL places ───
-      let ctxInfo = m.message?.extendedTextMessage?.contextInfo
-        || m.message?.imageMessage?.contextInfo
-        || m.message?.videoMessage?.contextInfo
-        || m.message?.stickerMessage?.contextInfo
-        || m?.contextInfo || null;
+      // Get context information from the command message.
+      const ctxInfo = getContextInfo(m.message);
 
-      let quotedMsg = null;
-      let quotedKey = null;
+      // Resolve the original quoted message and its key.
+      const quotedMessage = makeQuotedMessage(m, ctxInfo);
 
-      if (ctxInfo?.quotedMessage) {
-        quotedMsg = ctxInfo.quotedMessage;
-        quotedKey = {
-          remoteJid: from,
-          id: ctxInfo.stanzaId,
-          fromMe: false,
-          participant: ctxInfo.participant || ctxInfo.mentionedJid?.[0]
-        };
+      if (!quotedMessage?.message) {
+        return reply(`> ${toSC("Reply directly to an image, video or audio message")}`);
       }
-      if (!quotedMsg && m?.quoted) {
-        quotedMsg = m.quoted.message || m.quoted.msg || m.quoted;
-        quotedKey = m.quoted.key || quotedKey;
+
+      // Unwrap view-once and other WhatsApp message containers.
+      const media = getMedia(quotedMessage.message);
+
+      if (!media) {
+        return reply(`> ${toSC("The quoted message has no supported image, video or audio media")}`);
       }
-      if (!quotedMsg && m?.quotedMessage) quotedMsg = m.quotedMessage;
 
-      // ✅ NEW BAILEYS: handler fit don already unwrap m.quoted into { message: {...} }
-      // If m.quoted itself IS the media, use am
-      if (!quotedMsg && m?.quoted?.imageMessage) quotedMsg = { imageMessage: m.quoted.imageMessage };
-      if (!quotedMsg && m?.quoted?.videoMessage) quotedMsg = { videoMessage: m.quoted.videoMessage };
-      if (!quotedMsg && m?.quoted?.audioMessage) quotedMsg = { audioMessage: m.quoted.audioMessage };
+      const baileys = await getBaileys();
 
-      if (!quotedMsg) return reply(`> ${toSC('Reply to a view once message')}`);
+      // Keep the socket reupload method available for Baileys retry handling.
+      sockUpdateMediaMessage =
+        typeof sock.updateMediaMessage === "function"
+          ? sock.updateMediaMessage.bind(sock)
+          : null;
 
-      // Check type with unwrap, but KEEP original for download
-      const q = unwrap(quotedMsg);
-      const isImage = !!q.imageMessage;
-      const isVideo = !!q.videoMessage;
-      const isAudio = !!q.audioMessage;
-      if (!isImage && !isVideo && !isAudio) {
-        return reply(`> ${toSC('That is not a view once photo / video / audio')}`);
+      await reply(`⏳ ${toSC("Downloading media...")}`);
+
+      const buffer = await downloadQuotedMedia(
+        baileys,
+        quotedMessage,
+        media
+      );
+
+      if (!Buffer.isBuffer(buffer) || buffer.length < 100) {
+        throw new Error("Downloaded media is empty or incomplete.");
       }
-      const mediaType = isImage ? 'image' : isVideo ? 'video' : 'audio';
-      const mediaObj = q[mediaType + 'Message'];
 
-      // Fix key - MUST be the quoted message key, not your own message key
-      if (!quotedKey) quotedKey = { remoteJid: from, id: ctxInfo?.stanzaId || m?.quoted?.key?.id, participant: ctxInfo?.participant };
-      if (!quotedKey.remoteJid) quotedKey.remoteJid = from;
-      if (!quotedKey.id) quotedKey.id = ctxInfo?.stanzaId;
+      const mediaObject = media.message;
+      const caption = `> ${toSC("View once opened")}`;
 
-      let buffer = null;
+      if (media.type === "image") {
+        await sock.sendMessage(
+          from,
+          {
+            image: buffer,
+            mimetype: mediaObject.mimetype || "image/jpeg",
+            caption
+          },
+          { quoted: m }
+        );
+      } else if (media.type === "video") {
+        await sock.sendMessage(
+          from,
+          {
+            video: buffer,
+            mimetype: mediaObject.mimetype || "video/mp4",
+            caption
+          },
+          { quoted: m }
+        );
+      } else {
+        const mime = mediaObject.mimetype || "audio/ogg; codecs=opus";
 
-      // ─── METHOD 1 [NEW BAILEYS - BEST]: downloadMediaMessage with ORIGINAL quotedMsg (with viewOnce wrapper) ───
+        await sock.sendMessage(
+          from,
+          {
+            audio: buffer,
+            mimetype: mime,
+            ptt: Boolean(mediaObject.ptt)
+          },
+          { quoted: m }
+        );
+      }
+
       try {
-        buffer = await sock.downloadMediaMessage({ key: quotedKey, message: quotedMsg });
-        console.log('[VV] M1 original size:', buffer?.length);
-      } catch (e) { console.log('[VV] M1 fail:', e.message); }
+        if (m.key) {
+          await sock.sendMessage(from, {
+            react: {
+              text: "👀",
+              key: m.key
+            }
+          });
+        }
+      } catch {}
 
-      // ─── METHOD 2: downloadMediaMessage with UNWRAPPED ───
-      if (!buffer || buffer.length < 100) {
-        try {
-          buffer = await sock.downloadMediaMessage({ key: quotedKey, message: { [mediaType + 'Message']: mediaObj } });
-          console.log('[VV] M2 unwrapped size:', buffer?.length);
-        } catch (e) { console.log('[VV] M2 fail:', e.message); }
-      }
+    } catch (error) {
+      console.error("[VV ERROR]", error?.stack || error);
 
-      // ─── METHOD 3: downloadContentFromMessage with mediaObj + directPath fix ───
-      if (!buffer || buffer.length < 100) {
-        try {
-          // New Baileys needs mediaKey + directPath + fileSha256 intact - mediaObj get am
-          const stream = await downloadContentFromMessage(mediaObj, mediaType);
-          buffer = await streamToBuffer(stream);
-          console.log('[VV] M3 stream size:', buffer?.length);
-        } catch (e) { console.log('[VV] M3 fail:', e.message); }
-      }
+      const message = String(error?.message || "Unknown error").slice(0, 180);
 
-      // ─── METHOD 4: If handler stored m.quoted as full WAMessage ───
-      if ((!buffer || buffer.length < 100) && m?.quoted?.key) {
-        try {
-          buffer = await sock.downloadMediaMessage(m.quoted);
-          console.log('[VV] M4 quoted size:', buffer?.length);
-        } catch (e) { console.log('[VV] M4 fail:', e.message); }
-      }
-
-      if (!buffer || buffer.length < 100) {
-        return reply(`> ${toSC('Failed to download view once. Try again or resend')}`);
-      }
-
-      if (isImage) await sock.sendMessage(from, { image: buffer, caption: `> ${toSC('view once opened ooh')}` }, { quoted: m });
-      else if (isVideo) await sock.sendMessage(from, { video: buffer, caption: `> ${toSC('view once opened ooh')}` }, { quoted: m });
-      else if (isAudio) await sock.sendMessage(from, { audio: buffer, mimetype: 'audio/mpeg', ptt: mediaObj?.ptt || false }, { quoted: m });
-
-      try { await sock.sendMessage(from, { react: { text: '👀', key: m.key } }); } catch {}
-
-    } catch (e) {
-      console.log('[VV ERROR]', e);
-      return reply(`> ${toSC('Failed to open view once')}`);
+      return reply(
+        `❌ ${toSC("Could not download this media")}\n${message}\n\n` +
+        `> ${toSC("Make sure the original message is still available.")}`
+      );
     }
   }
 };
