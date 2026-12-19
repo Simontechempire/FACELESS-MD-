@@ -3,427 +3,280 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>FACELESS X MD — Dashboard</title>
+<title>KRONOS X MD — Pair</title>
 <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;margin:0;padding:0;font-family:'Nunito',sans-serif;-webkit-tap-highlight-color:transparent}
-:root{
-  --bg:#FFF6EE;--card:#FFFFFF;--ink:#2D2A32;--muted:#8A857E;
-  --peach:#FFD9C0;--peach2:#FFEFE3;--mint:#D6F5E3;--mint2:#1E9E62;
-  --lav:#E8DEFF;--lav2:#7C5CFF;--blue:#DCEEFF;--blue2:#2B7FFF;
-  --yellow:#FFF3C4;--yellow2:#B88600;--red:#FFE3E3;--red2:#D92D20;
-  --radius:28px;--shadow:0 12px 32px rgba(45,42,50,.08),0 2px 8px rgba(45,42,50,.04);
-}
-body{min-height:100vh;background:var(--bg);color:var(--ink);display:flex;justify-content:center;padding:20px 14px 40px}
-.blob{position:fixed;border-radius:50%;filter:blur(60px);opacity:.5;z-index:0;pointer-events:none}
-.blob1{width:300px;height:300px;background:#FFD9C0;top:-100px;left:-100px}
-.blob2{width:260px;height:260px;background:#D6F5E3;top:35%;right:-100px}
-.blob3{width:240px;height:240px;background:#E8DEFF;bottom:-80px;left:20%}
-.blob4{width:200px;height:200px;background:#DCEEFF;top:60%;left:-60px}
-.wrap{position:relative;z-index:1;width:100%;max-width:460px}
-
-/* Header */
-.top{display:flex;align-items:center;justify-content:space-between;margin:6px 2px 20px}
+:root{--bg:#F2F2F2;--card:#FFFFFF;--ink:#111;--muted:#666;--line:#E5E5E5;--radius:24px;--shadow:0 12px 32px rgba(0,0,0,.10)}
+body{min-height:100vh;background:#000;color:var(--ink);display:flex;justify-content:center;padding:20px 14px 32px;overflow-x:hidden}
+/* VIDEO BACKGROUND - CLEAR, NO BLUR */
+#bgVideo{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;filter:grayscale(1) contrast(1.05) brightness(.75)}
+#bgOverlay{position:fixed;inset:0;background:rgba(255,255,255,.82);z-index:1}
+.wrap{position:relative;z-index:2;width:100%;max-width:460px}
+/* LOADER 1 TO 10 - VERY CLEAR */
+#loader{position:fixed;inset:0;background:#fff;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px}
+#loaderNum{font-size:90px;font-weight:900;letter-spacing:-4px;line-height:1;color:#111}
+#loaderBar{width:220px;height:10px;background:#eee;border-radius:100px;overflow:hidden}
+#loaderFill{height:100%;width:10%;background:#111;border-radius:100px;transition:width .3s}
+#loaderText{font-size:14px;font-weight:800;color:#555}
+#loaderStep{font-size:12px;font-weight:700;color:#999}
+.top{display:flex;align-items:center;justify-content:space-between;margin:6px 2px 16px}
 .brand{display:flex;align-items:center;gap:10px}
-.logo{width:48px;height:48px;border-radius:16px;background:var(--ink);color:#fff;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:900;box-shadow:var(--shadow)}
-.brand b{font-size:18px;line-height:1;letter-spacing:-.3px}
-.brand small{display:block;color:var(--muted);font-size:11px;font-weight:700;margin-top:2px}
-.status-pill{display:flex;align-items:center;gap:6px;background:#fff;border:1px solid #EEE6DD;padding:8px 14px;border-radius:100px;font-size:12px;font-weight:800;color:var(--muted);box-shadow:var(--shadow)}
-.status-dot{width:9px;height:9px;border-radius:50%;background:#C9C4BC;flex-shrink:0}
-.status-dot.online{background:var(--mint2);box-shadow:0 0 8px rgba(30,158,98,.5);animation:pulse 2s infinite}
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}
-
-/* Stats Grid */
-.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px}
-.stat-card{background:var(--card);border-radius:22px;padding:18px 16px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:4px;position:relative;overflow:hidden}
-.stat-card::before{content:'';position:absolute;top:0;left:0;right:0;height:4px;border-radius:22px 22px 0 0}
-.stat-card.peach::before{background:var(--peach)}
-.stat-card.mint::before{background:var(--mint)}
-.stat-card.lav::before{background:var(--lav)}
-.stat-card.blue::before{background:var(--blue)}
-.stat-icon{width:36px;height:36px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:18px;margin-bottom:6px}
-.stat-card.peach .stat-icon{background:var(--peach2)}
-.stat-card.mint .stat-icon{background:#EAF9F0}
-.stat-card.lav .stat-icon{background:#F1EBFF}
-.stat-card.blue .stat-icon{background:#EAF2FF}
-.stat-num{font-size:26px;font-weight:900;letter-spacing:-1px;line-height:1}
-.stat-label{font-size:12px;font-weight:800;color:var(--muted)}
-
-/* Bot Info Card */
-.bot-card{background:var(--card);border-radius:var(--radius);padding:22px 20px;box-shadow:var(--shadow);margin-bottom:16px}
-.bot-header{display:flex;align-items:center;gap:14px;margin-bottom:16px}
-.bot-avatar{width:52px;height:52px;border-radius:18px;background:linear-gradient(135deg,var(--lav),var(--peach));display:flex;align-items:center;justify-content:center;font-size:24px;box-shadow:0 4px 12px rgba(124,92,255,.15)}
-.bot-info{flex:1}
-.bot-info h2{font-size:17px;font-weight:900;letter-spacing:-.3px}
-.bot-info span{font-size:12px;color:var(--muted);font-weight:700}
-.bot-meta{display:flex;gap:8px;flex-wrap:wrap}
-.meta-chip{padding:6px 12px;border-radius:100px;font-size:11px;font-weight:800;display:flex;align-items:center;gap:5px}
-.meta-chip.uptime{background:#EAF9F0;color:var(--mint2)}
-.meta-chip.version{background:#F1EBFF;color:var(--lav2)}
-.meta-chip.ram{background:var(--peach2);color:#9A4A1A}
-.meta-chip.ping{background:var(--blue);color:var(--blue2)}
-
-/* Command Grid */
-.section-title{font-size:15px;font-weight:900;margin:0 0 12px 4px;letter-spacing:-.2px;display:flex;align-items:center;gap:8px}
-.section-title span{font-size:16px}
-.cmd-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
-.cmd-card{background:var(--card);border-radius:20px;padding:16px 14px;box-shadow:var(--shadow);cursor:pointer;transition:all .2s;border:2px solid transparent}
-.cmd-card:active{transform:scale(.97)}
-.cmd-card:hover{border-color:var(--lav)}
-.cmd-emoji{font-size:24px;margin-bottom:8px;display:block}
-.cmd-name{font-size:14px;font-weight:900;letter-spacing:-.2px;margin-bottom:2px}
-.cmd-desc{font-size:11px;color:var(--muted);font-weight:700;line-height:1.4}
-.cmd-count{display:inline-block;margin-top:8px;padding:4px 10px;border-radius:100px;font-size:10px;font-weight:900}
-.cmd-card:nth-child(1) .cmd-count{background:var(--peach2);color:#9A4A1A}
-.cmd-card:nth-child(2) .cmd-count{background:#EAF9F0;color:var(--mint2)}
-.cmd-card:nth-child(3) .cmd-count{background:#F1EBFF;color:var(--lav2)}
-.cmd-card:nth-child(4) .cmd-count{background:var(--blue);color:var(--blue2)}
-.cmd-card:nth-child(5) .cmd-count{background:var(--yellow);color:var(--yellow2)}
-.cmd-card:nth-child(6) .cmd-count{background:var(--red);color:var(--red2)}
-
-/* Activity Log */
-.activity-card{background:var(--card);border-radius:var(--radius);padding:22px 20px;box-shadow:var(--shadow);margin-bottom:16px}
-.activity-card h3{font-size:15px;font-weight:900;margin-bottom:14px;display:flex;align-items:center;gap:8px}
-.log-list{display:flex;flex-direction:column;gap:10px;max-height:220px;overflow-y:auto}
-.log-list::-webkit-scrollbar{width:4px}
-.log-list::-webkit-scrollbar-thumb{background:var(--lav);border-radius:4px}
-.log-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;background:var(--bg);font-size:12px;font-weight:700}
-.log-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
-.log-dot.green{background:var(--mint2)}
-.log-dot.red{background:var(--red2)}
-.log-dot.yellow{background:var(--yellow2)}
-.log-dot.blue{background:var(--blue2)}
-.log-text{flex:1;color:var(--ink)}
-.log-time{color:var(--muted);font-size:11px;font-weight:800;white-space:nowrap}
-
-/* Quick Actions */
-.actions{display:flex;gap:10px;margin-bottom:16px}
-.action-btn{flex:1;padding:14px 10px;border:none;border-radius:18px;cursor:pointer;font-weight:900;font-size:13px;display:flex;align-items:center;justify-content:center;gap:6px;box-shadow:var(--shadow);transition:all .2s}
-.action-btn:active{transform:scale(.96)}
-.action-btn.primary{background:var(--ink);color:#fff}
-.action-btn.soft{background:var(--lav);color:var(--lav2)}
-.action-btn.warn{background:var(--red);color:var(--red2)}
-
-/* Pair Section */
-.pair-card{background:var(--card);border-radius:var(--radius);padding:24px 20px;box-shadow:var(--shadow);margin-bottom:16px}
-.pair-card h3{font-size:17px;font-weight:900;margin-bottom:4px}
-.pair-card h3 span{color:var(--lav2)}
-.pair-card p{color:var(--muted);font-size:13px;font-weight:700;margin:6px 0 16px;line-height:1.5}
+.logo{width:46px;height:46px;border-radius:16px;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:900}
+.brand b{font-size:18px;line-height:1}
+.brand small{display:block;color:var(--muted);font-size:12px;font-weight:700;margin-top:2px}
+.pill{background:#fff;border:1px solid var(--line);padding:8px 12px;border-radius:100px;font-size:12px;font-weight:800;color:var(--muted)}
+.pill i{width:8px;height:8px;border-radius:50%;background:#bbb;display:inline-block;margin-right:6px}
+.pill.live i{background:#111}
+.soundBtn{background:#fff;border:1px solid var(--line);padding:8px 12px;border-radius:100px;font-size:12px;font-weight:900;cursor:pointer}
+.card{background:var(--card);border-radius:var(--radius);padding:24px 20px;box-shadow:var(--shadow);border:1px solid var(--line)}
+.card h1{font-size:28px;line-height:1.1;letter-spacing:-.5px}
+.card h1 span{color:#111;text-decoration:underline}
+.card p{color:var(--muted);font-size:14px;line-height:1.6;margin:10px 0 18px;font-weight:700}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px}
+.chip{padding:8px 12px;border-radius:100px;font-size:12px;font-weight:800;background:#F2F2F2;color:#111;border:1px solid var(--line)}
 .field label{display:block;font-size:13px;font-weight:900;letter-spacing:.3px;margin:0 0 8px 4px}
 .field .row{display:flex;gap:10px}
-.cc{background:var(--peach2);border:2px solid var(--peach);border-radius:18px;padding:0 14px;display:flex;align-items:center;font-weight:900;font-size:16px}
-input{flex:1;width:100%;padding:16px 14px;border-radius:18px;border:2px solid #EDE6DD;background:#FFFDFB;color:var(--ink);font-size:17px;outline:none;font-weight:800}
-input:focus{border-color:var(--lav2);background:#fff}
+.cc{background:#F2F2F2;border:2px solid #111;border-radius:18px;padding:0 14px;display:flex;align-items:center;font-weight:900;font-size:16px}
+input{flex:1;width:100%;padding:16px 14px;border-radius:18px;border:2px solid var(--line);background:#fff;color:var(--ink);font-size:17px;outline:none;font-weight:800}
+input:focus{border-color:#111}
 .help{font-size:12px;color:var(--muted);margin:8px 0 0 4px;font-weight:700;line-height:1.5}
-.btn{width:100%;margin-top:14px;padding:17px;border:none;border-radius:18px;cursor:pointer;background:var(--ink);color:#fff;font-weight:900;font-size:16px;box-shadow:0 10px 20px rgba(45,42,50,.18)}
-.btn:active{transform:scale(.98)}
-.btn:disabled{opacity:.6}
+.btn{width:100%;margin-top:18px;padding:17px;border:none;border-radius:18px;cursor:pointer;background:#111;color:#fff;font-weight:900;font-size:16px}
+.btn:active{transform:scale(.98)} .btn:disabled{opacity:.6}
+.btn.soft{background:#F2F2F2;color:#111;border:1px solid var(--line)}
 #msg{margin-top:12px;min-height:20px;font-size:14px;font-weight:800;line-height:1.5}
-#msg .ok{color:var(--mint2)}#msg .err{color:var(--red2)}#msg .info{color:var(--muted)}
-
-/* Footer */
-.footer{text-align:center;padding:10px 0;font-size:12px;color:var(--muted);font-weight:700}
-.footer b{color:var(--lav2)}
-
-/* Responsive */
-@media(max-width:380px){
-  .stats{grid-template-columns:1fr}
-  .cmd-grid{grid-template-columns:1fr}
-}
+#msg .ok{color:#111} #msg .err{color:#D92D20} #msg .info{color:var(--muted)}
+.codeBox{display:none;margin-top:16px;background:#F2F2F2;border:2px dashed #111;border-radius:22px;padding:18px 14px;text-align:center}
+.codeBox small{font-size:11px;letter-spacing:1.4px;color:#111;font-weight:900}
+.codeBox b{display:block;font-size:38px;letter-spacing:10px;color:#111;margin:10px 0 4px;font-weight:900}
+.codeBox .exp{font-size:13px;color:#555;font-weight:800}
+.codeBtns{display:flex;gap:8px;margin-top:12px}
+.codeBtns button{flex:1;padding:12px;border-radius:14px;border:1px solid #111;font-weight:900;font-size:14px;cursor:pointer;background:#fff}
+.codeBtns .wa{background:#111;color:#fff}
+.success{display:none;margin-top:14px;background:#F2F2F2;border:2px solid #111;border-radius:18px;padding:14px;font-size:14px;font-weight:800;line-height:1.5}
+.steps{margin-top:18px;background:#fff;border:1px solid var(--line);border-radius:22px;padding:16px}
+.steps h3{font-size:14px;margin-bottom:10px}
+.step{display:flex;gap:10px;font-size:13px;color:var(--muted);line-height:1.5;margin-bottom:10px;font-weight:700}
+.step:last-child{margin-bottom:0}
+.num{width:24px;height:24px;min-width:24px;border-radius:50%;background:#111;color:#fff;font-weight:900;font-size:12px;display:flex;align-items:center;justify-content:center}
+.step b{color:#111}
+.statusBar{display:flex;gap:8px;margin-top:16px}
+.sBox{flex:1;background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px 8px;text-align:center}
+.sBox b{display:block;font-size:15px} .sBox small{color:var(--muted);font-size:11px;font-weight:800}
+.footer{margin-top:16px;text-align:center;font-size:11px;color:#666;font-weight:700;line-height:1.6}
+/* 100 FEATURES */
+.featCard{background:#fff;border:1px solid var(--line);border-radius:24px;padding:20px;box-shadow:var(--shadow);margin-top:16px}
+.featCard h3{font-size:16px;font-weight:900;margin-bottom:4px}
+.featCard p{font-size:12px;color:#666;font-weight:700;margin-bottom:12px}
+.featGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;max-height:420px;overflow-y:auto;padding-right:4px}
+.feat{border:1px solid var(--line);border-radius:14px;padding:10px 8px;font-size:11px;font-weight:800;text-align:center;background:#FAFAFA}
+.feat b{display:block;font-size:13px}
+.feat small{color:#777;font-weight:700}
+.featSearch{width:100%;margin-bottom:10px}
+/* UNSEEN / PRIVATE FEATURES */
+.unseen{background:#111;color:#fff;border-radius:24px;padding:20px;margin-top:16px}
+.unseen h3{font-size:16px;font-weight:900}
+.unseen p{font-size:12px;color:#ccc;font-weight:700;margin:6px 0 12px;line-height:1.5}
+.unseen ul{list-style:none;display:flex;flex-direction:column;gap:8px;font-size:13px;font-weight:700}
+.unseen li{background:#222;border:1px solid #333;border-radius:14px;padding:10px 12px}
+/* PIN */
+#lock{position:fixed;inset:0;background:#fff;z-index:101;display:none;align-items:center;justify-content:center;padding:20px}
+.lock-box{width:100%;max-width:340px;text-align:center}
+.lock-box h2{font-size:22px;font-weight:900;margin:10px 0 6px}
+.lock-box p{font-size:13px;color:#666;font-weight:700;margin-bottom:16px}
+.progress{height:6px;background:#eee;border-radius:100px;overflow:hidden;margin-top:12px;display:none}
+.progress i{display:block;height:100%;width:40%;background:#111;border-radius:100px;animation:slide 1s infinite}
+@keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
 </style>
 </head>
 <body>
 
-<div class="blob blob1"></div>
-<div class="blob blob2"></div>
-<div class="blob blob3"></div>
-<div class="blob blob4"></div>
+<!-- VIDEO + SONG BACKGROUND -->
+<video id="bgVideo" autoplay muted loop playsinline preload="auto" src="https://files.catbox.moe/2trg1n.mp4"></video>
+<div id="bgOverlay"></div>
+
+<!-- LOADER 1 TO 10 - CLEAR -->
+<div id="loader">
+  <div style="font-size:44px">🤖</div>
+  <div id="loaderNum">1</div>
+  <div id="loaderBar"><div id="loaderFill"></div></div>
+  <div id="loaderText">Loading KRONOS X MD...</div>
+  <div id="loaderStep">Step 1 / 10 — Starting</div>
+  <button class="btn soft" style="max-width:220px" onclick="enableSound()">🔊 Tap for Sound</button>
+</div>
+
+<!-- PIN LOCK -->
+<div id="lock">
+  <div class="lock-box">
+    <div style="font-size:42px">🔒</div>
+    <h2>KRONOS X MD</h2>
+    <p>Private Dashboard • Owner PIN Only</p>
+    <input type="password" id="pinInput" placeholder="Enter PIN" inputmode="numeric" style="text-align:center">
+    <button class="btn" onclick="unlock()">Unlock</button>
+    <div id="lockMsg" style="margin-top:12px;font-size:13px;font-weight:800;color:#D92D20"></div>
+  </div>
+</div>
 
 <div class="wrap">
-
-  <!-- Header -->
   <div class="top">
-    <div class="brand">
-      <div class="logo">F</div>
-      <div>
-        <b>FACELESS X MD</b>
-        <small>Bot Dashboard</small>
-      </div>
-    </div>
-    <div class="status-pill">
-      <span class="status-dot online" id="statusDot"></span>
-      <span id="statusText">Online</span>
+    <div class="brand"><div class="logo">K</div><div><b>KRONOS X MD</b><small>Pair your WhatsApp bot</small></div></div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <button class="soundBtn" id="soundBtn" onclick="enableSound()">🔇 Sound OFF</button>
+      <div class="pill" id="serverPill"><i></i><span id="serverText">Checking…</span></div>
     </div>
   </div>
 
-  <!-- Stats Grid -->
-  <div class="stats">
-    <div class="stat-card peach">
-      <div class="stat-icon">👥</div>
-      <div class="stat-num" id="totalUsers">1,247</div>
-      <div class="stat-label">Total Users</div>
-    </div>
-    <div class="stat-card mint">
-      <div class="stat-icon">💬</div>
-      <div class="stat-num" id="totalChats">3,891</div>
-      <div class="stat-label">Chats Handled</div>
-    </div>
-    <div class="stat-card lav">
-      <div class="stat-icon">📦</div>
-      <div class="stat-num" id="totalGroups">186</div>
-      <div class="stat-label">Groups Active</div>
-    </div>
-    <div class="stat-card blue">
-      <div class="stat-icon">⚡</div>
-      <div class="stat-num" id="totalCmds">12,405</div>
-      <div class="stat-label">Commands Run</div>
-    </div>
-  </div>
+  <div class="card">
+    <h1>Link your<br>WhatsApp <span>softly.</span></h1>
+    <p>No coding. Enter your number, get a code, paste it in WhatsApp. Your bot goes online.</p>
+    <div class="chips"><span class="chip">30 seconds</span><span class="chip">Private session</span><span class="chip">Multi session</span><span class="chip">100 Features</span></div>
 
-  <!-- Bot Info -->
-  <div class="bot-card">
-    <div class="bot-header">
-      <div class="bot-avatar">🤖</div>
-      <div class="bot-info">
-        <h2>FACELESS X MD</h2>
-        <span>Multi-Device • WhatsApp Bot</span>
-      </div>
-    </div>
-    <div class="bot-meta">
-      <div class="meta-chip uptime">⏱ <span id="uptimeVal">4d 12h 33m</span></div>
-      <div class="meta-chip version">📌 v3.2.1</div>
-      <div class="meta-chip ram">🧠 <span id="ramVal">142 MB</span></div>
-      <div class="meta-chip ping">📡 <span id="pingVal">38ms</span></div>
-    </div>
-  </div>
-
-  <!-- Quick Actions -->
-  <div class="actions">
-    <button class="action-btn primary" onclick="refreshStats()">🔄 Refresh</button>
-    <button class="action-btn soft" onclick="clearLogs()">🗑 Clear Log</button>
-    <button class="action-btn warn" onclick="rebootBot()">⚠ Reboot</button>
-  </div>
-
-  <!-- Command Grid -->
-  <div class="section-title"><span>🎮</span> Command Categories</div>
-  <div class="cmd-grid">
-    <div class="cmd-card" onclick="filterCmd('main')">
-      <span class="cmd-emoji">👑</span>
-      <div class="cmd-name">Main Menu</div>
-      <div class="cmd-desc">Help, menus, settings</div>
-      <span class="cmd-count">24 cmds</span>
-    </div>
-    <div class="cmd-card" onclick="filterCmd('download')">
-      <span class="cmd-emoji">⬇️</span>
-      <div class="cmd-name">Downloader</div>
-      <div class="cmd-desc">Media, video, audio</div>
-      <span class="cmd-count">18 cmds</span>
-    </div>
-    <div class="cmd-card" onclick="filterCmd('group')">
-      <span class="cmd-emoji">👥</span>
-      <div class="cmd-name">Group</div>
-      <div class="cmd-desc">Admin, manage, invite</div>
-      <span class="cmd-count">32 cmds</span>
-    </div>
-    <div class="cmd-card" onclick="filterCmd('bug')">
-      <span class="cmd-emoji">💀</span>
-      <div class="cmd-name">Bug</div>
-      <div class="cmd-desc">Crash, freeze, destroy</div>
-      <span class="cmd-count">8 cmds</span>
-    </div>
-    <div class="cmd-card" onclick="filterCmd('owner')">
-      <span class="cmd-emoji">⚙️</span>
-      <div class="cmd-name">Owner</div>
-      <div class="cmd-desc">Broadcast, eval, ban</div>
-      <span class="cmd-count">15 cmds</span>
-    </div>
-    <div class="cmd-card" onclick="filterCmd('fun')">
-      <span class="cmd-emoji">🎮</span>
-      <div class="cmd-name">Fun</div>
-      <div class="cmd-desc">Games, stickers, meme</div>
-      <span class="cmd-count">21 cmds</span>
-    </div>
-  </div>
-
-  <!-- Activity Log -->
-  <div class="activity-card">
-    <h3>📋 Live Activity</h3>
-    <div class="log-list" id="logList">
-      <div class="log-item">
-        <span class="log-dot green"></span>
-        <span class="log-text">.demote — Admin removed in Group A</span>
-        <span class="log-time">2s ago</span>
-      </div>
-      <div class="log-item">
-        <span class="log-dot blue"></span>
-        <span class="log-text">.bug-gc — Group bugged successfully</span>
-        <span class="log-time">14s ago</span>
-      </div>
-      <div class="log-item">
-        <span class="log-dot green"></span>
-        <span class="log-text">.pair — Code sent to +234...</span>
-        <span class="log-time">31s ago</span>
-      </div>
-      <div class="log-item">
-        <span class="log-dot yellow"></span>
-        <span class="log-text">.download — File too large, skipped</span>
-        <span class="log-time">1m ago</span>
-      </div>
-      <div class="log-item">
-        <span class="log-dot green"></span>
-        <span class="log-text">.promote — New admin added</span>
-        <span class="log-time">2m ago</span>
-      </div>
-      <div class="log-item">
-        <span class="log-dot red"></span>
-        <span class="log-text">.ban — User blocked by owner</span>
-        <span class="log-time">3m ago</span>
-      </div>
-      <div class="log-item">
-        <span class="log-dot blue"></span>
-        <span class="log-text">.ios-bug — iOS payload deployed</span>
-        <span class="log-time">5m ago</span>
-      </div>
-    </div>
-  </div>
-
-  <!-- Pair Section -->
-  <div class="pair-card">
-    <h3>🔗 Pair <span>Code</span></h3>
-    <p>Enter your WhatsApp number to get a 8-digit pairing code.</p>
     <div class="field">
-      <label>PHONE NUMBER</label>
-      <div class="row">
-        <div class="cc">🇳🇬 +234</div>
-        <input type="tel" id="numInput" placeholder="8012345678" maxlength="15">
-      </div>
-      <div class="help">Enter your number without the leading 0</div>
+      <label for="number">WHATSAPP NUMBER</label>
+      <div class="row"><div class="cc">+</div><input id="number" type="tel" inputmode="numeric" autocomplete="tel" placeholder="2349035962699"></div>
+      <div class="help">Type full number with country code. No +, no spaces. Example: 234 + your number.</div>
     </div>
-    <button class="btn" id="pairBtn" onclick="pairCode()">Get Pair Code</button>
+
+    <button class="btn" id="btn" onclick="getCode()">Get pairing code</button>
+    <div class="progress" id="progress"><i></i></div>
     <div id="msg"></div>
+
+    <div class="codeBox" id="codeBox">
+      <small>YOUR PAIRING CODE</small>
+      <b id="codeText"></b>
+      <div class="exp">Expires in <span id="timer">60</span> seconds</div>
+      <div class="codeBtns"><button onclick="copyCode()">Copy code</button><button class="wa" onclick="openWhatsApp()">Open WhatsApp</button></div>
+    </div>
+    <div class="success" id="successBox">Connected. Your bot is online.<br><span style="font-size:12px;font-weight:700">Go to WhatsApp — you are now the owner.</span></div>
+
+    <div class="statusBar">
+      <div class="sBox"><b id="stepLabel">Step 1 of 4</b><small>Number</small></div>
+      <div class="sBox"><b id="clock">--:--</b><small>Your time</small></div>
+      <div class="sBox"><b id="featCount">100</b><small>Features</small></div>
+    </div>
   </div>
 
-  <!-- Footer -->
-  <div class="footer">
-    Made with 💜 by <b>FACELESS X MD</b> • 2025
+  <div class="steps">
+    <h3>How to link</h3>
+    <div class="step"><div class="num">1</div><div>Open <b>WhatsApp</b> on your phone</div></div>
+    <div class="step"><div class="num">2</div><div>Go to <b>Settings → Linked Devices → Link a Device</b></div></div>
+    <div class="step"><div class="num">3</div><div>Tap <b>Link with phone number instead</b></div></div>
+    <div class="step"><div class="num">4</div><div>Enter the <b>8-digit code</b> above</div></div>
   </div>
 
+  <!-- UNSEEN FEATURES - NO ONE ELSE HAS -->
+  <div class="unseen">
+    <h3>👻 Unseen Features — Only KRONOS</h3>
+    <p>Private tools you won't see in other bots. Owner-only, no one can trigger them.</p>
+    <ul>
+      <li>🫥 <b>Ghost Mode</b> — Bot reads chats without blue ticks</li>
+      <li>🔕 <b>Silent Guard</b> — Auto-delete bot logs every 10 min</li>
+      <li>🧊 <b>Freeze Chat</b> — Bot pauses in 1 group only, others keep working</li>
+      <li>🎭 <b>Clone Voice Reply</b> — Reply in your style with AI</li>
+      <li>🛡️ <b>Anti-Screenshot Alert</b> — Warns owner if session is copied</li>
+      <li>⚡ <b>Instant Re-Pair</b> — If WhatsApp logs out, 1-tap re-pair, no restart</li>
+      <li>🌑 <b>Night Shield</b> — Bot auto-sleeps 12am-5am, wakes by itself</li>
+      <li>📸 <b>View-Once Saver</b> — Owner only, saves view-once to owner DM</li>
+    </ul>
+  </div>
+
+  <!-- 100 FEATURES -->
+  <div class="featCard">
+    <h3>✨ 100 Features Inside KRONOS X MD</h3>
+    <p>Search any feature • All working in WhatsApp with <b>.</b> prefix</p>
+    <input class="featSearch" id="featSearch" placeholder="Search feature... e.g. download, ai, group" oninput="filterFeat()">
+    <div class="featGrid" id="featGrid"></div>
+  </div>
+
+  <div class="footer">KRONOS X MD • Colourless Edition • Private Use Only<br>Your session is private to this device.</div>
 </div>
 
 <script>
-// Simulated live stats
-const stats = {
-  users: 1247,
-  chats: 3891,
-  groups: 186,
-  cmds: 12405,
-  ram: 142,
-  ping: 38,
-  uptimeStart: Date.now() - (4*24*60*60*1000 + 12*60*60*1000 + 33*60*1000)
-};
-
-function formatNum(n) {
-  return n.toLocaleString();
+const FEATURES = [
+["AI Chat",".ai"],["AI Image",".imagine"],["AI Voice",".voice"],["Auto Reply",".autoreply"],["Menu",".menu"],["Ping",".ping"],["Alive",".alive"],["Owner",".owner"],["Support",".support"],["Uptime",".uptime"],
+["YT Download",".ytmp3"],["YT Video",".ytmp4"],["TikTok DL",".tiktok"],["IG Reels",".ig"],["FB Video",".fb"],["X / Twitter",".xdl"],["Spotify DL",".spotify"],["Pinterest",".pinterest"],["MediaFire",".mediafire"],["Google Drive",".gdrive"],
+["Sticker",".sticker"],["Sticker Meme",".smeme"],["Take Sticker",".take"],["To Image",".toimg"],["To Video",".tovid"],["To Audio",".toaudio"],["Remove BG",".removebg"],["Enhance Photo",".enhance"],["Cartoon",".cartoon"],["Anime",".anime"],
+["Group Kick",".kick"],["Group Add",".add"],["Promote",".promote"],["Demote",".demote"],["Mute Group",".mute"],["Unmute",".unmute"],["Tag All",".tagall"],["Hide Tag",".hidetag"],["Group Info",".ginfo"],["Group Link",".grouplink"],
+["Anti Link",".antilink"],["Anti Badword",".antibad"],["Anti Spam",".antispam"],["Anti Delete",".antidelete"],["Welcome",".welcome"],["Goodbye",".goodbye"],["Set Welcome",".setwelcome"],["Poll",".poll"],["Vote",".vote"],["Group Lock",".lock"],
+["Play Song",".play"],["Lyrics",".lyrics"],["Shazam",".shazam"],["Quote",".quote"],["Joke",".joke"],["Meme",".meme"],["Truth / Dare",".truth"],["Game Quiz",".quiz"],["RPS Game",".rps"],["Slot Game",".slot"],
+["Prayer Time",".prayer"],["Quran",".quran"],["Bible",".bible"],["Weather",".weather"],["News",".news"],["Crypto",".crypto"],["Currency",".currency"],["Translate",".translate"],["Dictionary",".dictionary"],["Wikipedia",".wiki"],
+["Screenshot Web",".ss"],["QR Make",".qr"],["QR Read",".qrread"],["Short Link",".short"],["IP Info",".ip"],["Phone Info",".phone"],["Github Search",".github"],["Play Store",".playstore"],["App Info",".app"],["Fake Chat",".fakechat"],
+["Broadcast",".broadcast"],["Ban User",".ban"],["Unban",".unban"],["Block",".block"],["Unblock",".unblock"],["Eval Owner",".eval"],["Restart",".restart"],["Backup",".backup"],["Session Check",".session"],["Set Prefix",".setprefix"],
+["Status Saver",".status"],["Status React",".statusreact"],["Auto View Status",".autoview"],["Auto Bio",".autobio"],["Profile Pic",".pp"],["Save Contact",".save"],["VCard",".vcard"],["Call Reject",".anticall"],["Anti Call Msg",".callmsg"],["Owner Mode",".mode"]
+];
+const grid = document.getElementById('featGrid');
+function renderFeat(list){
+  grid.innerHTML = list.map((f,i)=>'<div class="feat"><b>'+(i+1)+'. '+f[0]+'</b><small>'+f[1]+'</small></div>').join('');
 }
-
-function updateStats() {
-  document.getElementById('totalUsers').textContent = formatNum(stats.users);
-  document.getElementById('totalChats').textContent = formatNum(stats.chats);
-  document.getElementById('totalGroups').textContent = formatNum(stats.groups);
-  document.getElementById('totalCmds').textContent = formatNum(stats.cmds);
-  document.getElementById('ramVal').textContent = stats.ram + ' MB';
-  document.getElementById('pingVal').textContent = stats.ping + 'ms';
+renderFeat(FEATURES);
+function filterFeat(){
+  const q = document.getElementById('featSearch').value.toLowerCase();
+  renderFeat(FEATURES.filter(f=> (f[0]+f[1]).toLowerCase().includes(q)));
 }
-
-function updateUptime() {
-  const diff = Date.now() - stats.uptimeStart;
-  const d = Math.floor(diff / 86400000);
-  const h = Math.floor((diff % 86400000) / 3600000);
-  const m = Math.floor((diff % 3600000) / 60000);
-  document.getElementById('uptimeVal').textContent = d + 'd ' + h + 'h ' + m + 'm';
-}
-
-function refreshStats() {
-  stats.users += Math.floor(Math.random() * 5);
-  stats.chats += Math.floor(Math.random() * 20);
-  stats.cmds += Math.floor(Math.random() * 10);
-  stats.ram = 130 + Math.floor(Math.random() * 30);
-  stats.ping = 25 + Math.floor(Math.random() * 40);
-  updateStats();
-  addLog('🔄 Stats refreshed', 'blue');
-}
-
-function clearLogs() {
-  document.getElementById('logList').innerHTML = '';
-  addLog('🗑 Logs cleared', 'yellow');
-}
-
-function rebootBot() {
-  const dot = document.getElementById('statusDot');
-  const txt = document.getElementById('statusText');
-  dot.classList.remove('online');
-  dot.style.background = '#C9C4BC';
-  txt.textContent = 'Rebooting...';
-  addLog('⚠ Bot reboot initiated', 'red');
-  
-  setTimeout(() => {
-    dot.classList.add('online');
-    txt.textContent = 'Online';
-    stats.uptimeStart = Date.now();
-    updateUptime();
-    addLog('✅ Bot rebooted successfully', 'green');
-  }, 3000);
-}
-
-function addLog(text, color) {
-  const list = document.getElementById('logList');
-  const item = document.createElement('div');
-  item.className = 'log-item';
-  item.innerHTML = '<span class="log-dot ' + color + '"></span><span class="log-text">' + text + '</span><span class="log-time">now</span>';
-  list.insertBefore(item, list.firstChild);
-  if (list.children.length > 20) list.removeChild(list.lastChild);
-}
-
-function filterCmd(cat) {
-  addLog('🎮 Opened category: ' + cat, 'blue');
-}
-
-function pairCode() {
-  const num = document.getElementById('numInput').value.replace(/\D/g, '');
-  const msg = document.getElementById('msg');
-  const btn = document.getElementById('pairBtn');
-  
-  if (!num || num.length < 7) {
-    msg.innerHTML = '<span class="err">❌ Enter a valid number</span>';
-    return;
+// LOADER 1 TO 10 - CLEAR, NO BLUR
+const steps = ["Starting","Loading Video","Loading Sound","Checking Server","Loading Features","Loading Security","Loading Pair System","Loading Dashboard","Final Check","Ready"];
+let n = 1;
+const loaderInt = setInterval(()=>{
+  document.getElementById('loaderNum').innerText = n;
+  document.getElementById('loaderFill').style.width = (n*10)+'%';
+  document.getElementById('loaderStep').innerText = 'Step '+n+' / 10 — '+steps[n-1];
+  if(n >= 10){
+    clearInterval(loaderInt);
+    setTimeout(()=>{ document.getElementById('loader').style.display='none'; checkLock(); }, 400);
   }
-  
-  btn.disabled = true;
-  btn.textContent = 'Generating...';
-  msg.innerHTML = '<span class="info">⏳ Connecting to WhatsApp...</span>';
-  
-  setTimeout(() => {
-    const code = Math.floor(10000000 + Math.random() * 90000000);
-    msg.innerHTML = '<span class="ok">✅ Code: <b>' + code + '</b></span><br><span class="info">Open WhatsApp → Linked Devices → Link with phone number</span>';
-    btn.disabled = false;
-    btn.textContent = 'Get Pair Code';
-    addLog('🔗 Pair code sent to +' + num, 'green');
-  }, 2000);
+  n++;
+}, 350);
+// SOUND - browsers block auto sound, must tap once
+let soundOn = false;
+function enableSound(){
+  const v = document.getElementById('bgVideo');
+  v.muted = false; v.volume = 0.6; v.play().catch(()=>{});
+  soundOn = true;
+  document.getElementById('soundBtn').innerText = '🔊 Sound ON';
 }
-
-// Live updates
-setInterval(() => {
-  stats.chats += Math.floor(Math.random() * 3);
-  stats.cmds += Math.floor(Math.random() * 2);
-  updateStats();
-}, 5000);
-
-setInterval(updateUptime, 60000);
-
-// Initial render
-updateStats();
-updateUptime();
+function toggleSound(){ if(soundOn){ document.getElementById('bgVideo').muted=true; soundOn=false; document.getElementById('soundBtn').innerText='🔇 Sound OFF'; } else enableSound(); }
+document.getElementById('soundBtn').onclick = toggleSound;
+// PIN
+let PIN = sessionStorage.getItem('kronos_pin') || '';
+function checkLock(){ if(!PIN) document.getElementById('lock').style.display='flex'; }
+async function unlock(){
+  const pin = document.getElementById('pinInput').value.trim();
+  if(!pin) return;
+  try{
+    const r = await fetch('/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin})});
+    const d = await r.json();
+    if(d.ok){ PIN=pin; sessionStorage.setItem('kronos_pin',pin); document.getElementById('lock').style.display='none'; }
+    else document.getElementById('lockMsg').innerText='❌ Wrong PIN';
+  }catch{ document.getElementById('lockMsg').innerText='❌ Server not reachable'; }
+}
+// CLOCK + SERVER
+setInterval(()=>{ const d=new Date(); document.getElementById('clock').innerText=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); },1000);
+(async()=>{ try{ const r=await fetch('/api/status'); const pill=document.getElementById('serverPill'); if(r&&r.ok){ pill.classList.add('live'); document.getElementById('serverText').innerText='Server online'; } else document.getElementById('serverText').innerText='Server unknown'; }catch{ document.getElementById('serverText').innerText='Server unknown'; } })();
+function openWhatsApp(){ window.open('https://wa.me/','_blank'); }
+let currentCode='', countdownInt=null, checkInt=null;
+function copyCode(){ if(!currentCode) return; navigator.clipboard.writeText(currentCode).then(()=>{ document.querySelector('.copy').innerText='Copied'; setTimeout(()=>document.querySelector('.copy').innerText='Copy code',1500); }); }
+function startTimer(){ let sec=60; document.getElementById('timer').innerText=sec; clearInterval(countdownInt); countdownInt=setInterval(()=>{ sec--; document.getElementById('timer').innerText=sec; if(sec<=0){ clearInterval(countdownInt); document.getElementById('msg').innerHTML='<div class="err">Code expired. Tap Get pairing code again.</div>'; } },1000); }
+function setStep(n){ document.getElementById('stepLabel').innerText='Step '+n+' of 4'; }
+async function getCode(){
+  const input=document.getElementById('number');
+  let number=input.value.trim().replace(/\D/g,'');
+  const btn=document.getElementById('btn'), msg=document.getElementById('msg'), codeBox=document.getElementById('codeBox'), progress=document.getElementById('progress');
+  document.getElementById('successBox').style.display='none';
+  if(!number || number.length < 10){ msg.innerHTML='<div class="err">Enter full number with country code. Example: 2349035962699</div>'; input.focus(); return; }
+  btn.disabled=true; btn.innerText='Requesting code…'; progress.style.display='block'; msg.innerHTML='<div class="info">Requesting code from server…</div>'; setStep(1);
+  try{
+    const res=await fetch('/api/pair',{method:'POST',headers:{'Content-Type':'application/json','x-dashboard-pin':PIN},body:JSON.stringify({number})});
+    const data=await res.json();
+    progress.style.display='none';
+    if(data.success && data.pairingCode){
+      currentCode=data.pairingCode; codeBox.style.display='block'; document.getElementById('codeText').innerText=data.pairingCode;
+      msg.innerHTML='<div class="ok">Code ready. Copy it and paste in WhatsApp.</div>'; startTimer(); setStep(2); clearInterval(checkInt);
+      checkInt=setInterval(async()=>{ try{ const s=await fetch('/api/status/'+number).then(r=>r.json()); if(s.session && s.session.status==='online'){ document.getElementById('successBox').style.display='block'; msg.innerHTML='<div class="ok">Connected.</div>'; setStep(4); clearInterval(checkInt); clearInterval(countdownInt); } }catch{} },4000);
+    } else if(data.paired || data.status==='online'){ msg.innerHTML='<div class="ok">Already online.</div>'; document.getElementById('successBox').style.display='block'; setStep(4);
+    } else { msg.innerHTML='<div class="err">'+(data.error || 'Could not get code. Try again.')+'</div>'; }
+  }catch(e){ progress.style.display='none'; msg.innerHTML='<div class="err">Server error. Check connection and try again.</div>'; }
+  btn.disabled=false; btn.innerText='Get pairing code';
+}
 </script>
-
 </body>
 </html>
