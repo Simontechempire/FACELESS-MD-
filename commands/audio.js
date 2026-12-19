@@ -1,180 +1,803 @@
-// Commands/audiosticker.js - FIXED 30 in 1 - No crash
+
+// ================================================
+// FACELESS TECH - AUDIO STICKER 30 IN 1
+// File: Commands/audiosticker.js
+//
+// Existing dependencies:
+// axios
+// @whiskeysockets/baileys
+//
+// FFmpeg must be available on the server PATH.
+// No extra npm packages or API keys.
+// ================================================
+
 const axios = require("axios");
-const { downloadMediaMessage } = require("@whiskeysockets/baileys");
+const {
+  downloadMediaMessage
+} = require("@whiskeysockets/baileys");
+
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
-const { exec } = require("child_process");
+const crypto = require("crypto");
+const { spawn } = require("child_process");
 
-function run(cmd) {
+const MAX_INPUT = 25 * 1024 * 1024;
+const MAX_OUTPUT = 85 * 1024 * 1024;
+const TIMEOUT = 90000;
+
+const HEADERS = {
+  "User-Agent": "Mozilla/5.0",
+  "Accept": "*/*"
+};
+
+function tempFile(extension) {
+  return path.join(
+    os.tmpdir(),
+    `faceless_${crypto.randomBytes(12).toString("hex")}.${extension}`
+  );
+}
+
+function removeFile(file) {
+  try {
+    if (file && fs.existsSync(file)) {
+      fs.unlinkSync(file);
+    }
+  } catch {}
+}
+
+function runFFmpeg(args, timeout = TIMEOUT) {
   return new Promise((resolve, reject) => {
-    exec(cmd, { timeout: 60000 }, (err, stdout, stderr) => {
-      if (err) reject(new Error((stderr || err.message).slice(0, 300)));
-      else resolve(stdout);
+    const child = spawn("ffmpeg", args, {
+      windowsHide: true,
+      stdio: ["ignore", "ignore", "pipe"]
+    });
+
+    let stderr = "";
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+
+      if (!settled) {
+        settled = true;
+        reject(new Error("FFmpeg operation timed out."));
+      }
+    }, timeout);
+
+    child.stderr.on("data", data => {
+      stderr += data.toString();
+
+      if (stderr.length > 12000) {
+        stderr = stderr.slice(-12000);
+      }
+    });
+
+    child.on("error", error => {
+      clearTimeout(timer);
+
+      if (settled) return;
+      settled = true;
+
+      if (error.code === "ENOENT") {
+        reject(new Error("FFmpeg is not installed or is not available in PATH."));
+      } else {
+        reject(error);
+      }
+    });
+
+    child.on("close", code => {
+      clearTimeout(timer);
+
+      if (settled) return;
+      settled = true;
+
+      if (code !== 0) {
+        reject(new Error(
+          (stderr.trim() || `FFmpeg exited with code ${code}`).slice(-1200)
+        ));
+      } else {
+        resolve(true);
+      }
     });
   });
 }
-let _ffmpeg = null;
-async function checkFfmpeg() {
-  if (_ffmpeg !== null) return _ffmpeg;
-  try { await run("ffmpeg -version"); _ffmpeg = true; } catch { _ffmpeg = false; }
-  return _ffmpeg;
+
+let ffmpegAvailable = null;
+
+async function checkFFmpeg() {
+  if (ffmpegAvailable !== null) return ffmpegAvailable;
+
+  try {
+    await runFFmpeg(["-version"], 10000);
+    ffmpegAvailable = true;
+  } catch {
+    ffmpegAvailable = false;
+  }
+
+  return ffmpegAvailable;
 }
-function tmpFile(ext) {
-  return path.join(os.tmpdir(), `as_${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`);
+
+function unwrapMessage(message) {
+  let current = message || {};
+
+  for (let i = 0; i < 8; i++) {
+    const next =
+      current.ephemeralMessage?.message ||
+      current.viewOnceMessage?.message ||
+      current.viewOnceMessageV2?.message ||
+      current.documentWithCaptionMessage?.message;
+
+    if (!next) break;
+    current = next;
+  }
+
+  return current;
 }
-function clean(f){ try{ if(f && fs.existsSync(f)) fs.unlinkSync(f); }catch{} }
+
+function getContext(m) {
+  const message = unwrapMessage(m?.message);
+
+  for (const key of Object.keys(message)) {
+    const info = message[key]?.contextInfo;
+    if (info) return info;
+  }
+
+  return {};
+}
+
+function identifyMedia(message) {
+  const content = unwrapMessage(message);
+
+  if (content.videoMessage) {
+    return {
+      type: "video",
+      message: content
+    };
+  }
+
+  if (content.imageMessage) {
+    return {
+      type: "image",
+      message: content
+    };
+  }
+
+  if (content.audioMessage) {
+    return {
+      type: "audio",
+      message: content
+    };
+  }
+
+  if (content.documentMessage) {
+    const mime = content.documentMessage.mimetype || "";
+
+    if (mime.startsWith("video/")) {
+      return {
+        type: "video",
+        message: content
+      };
+    }
+
+    if (mime.startsWith("image/")) {
+      return {
+        type: "image",
+        message: content
+      };
+    }
+
+    if (mime.startsWith("audio/")) {
+      return {
+        type: "audio",
+        message: content
+      };
+    }
+  }
+
+  return null;
+}
+
+async function getMedia(sock, m, from) {
+  const current = identifyMedia(m?.message);
+
+  let target;
+  let media;
+
+  if (current) {
+    target = m;
+    media = current;
+  } else {
+    const context = getContext(m);
+    const quoted = identifyMedia(context.quotedMessage);
+
+    if (!quoted) return null;
+
+    if (!context.stanzaId) {
+      throw new Error("Quoted message ID is missing.");
+    }
+
+    target = {
+      key: {
+        remoteJid: from,
+        id: context.stanzaId,
+        participant: context.participant,
+        participantAlt: context.participantAlt,
+        fromMe: false
+      },
+      message: context.quotedMessage
+    };
+
+    media = quoted;
+  }
+
+  const buffer = await downloadMediaMessage(
+    target,
+    "buffer",
+    {},
+    {
+      logger: sock.logger || {
+        level: "silent",
+        child: () => ({ level: "silent" })
+      },
+      reuploadRequest: sock.updateMediaMessage
+        ? sock.updateMediaMessage.bind(sock)
+        : undefined
+    }
+  );
+
+  const data = Buffer.from(buffer);
+
+  if (!data.length) {
+    throw new Error("Media download returned an empty file.");
+  }
+
+  if (data.length > MAX_INPUT) {
+    throw new Error("Media exceeds the 25 MB input limit.");
+  }
+
+  return {
+    buffer: data,
+    type: media.type
+  };
+}
+
+function verifyOutput(file) {
+  if (!fs.existsSync(file)) {
+    throw new Error("FFmpeg did not create the output file.");
+  }
+
+  const size = fs.statSync(file).size;
+
+  if (size < 100) {
+    throw new Error("The converted file is empty or invalid.");
+  }
+
+  if (size > MAX_OUTPUT) {
+    throw new Error("Converted file exceeds the 85 MB limit.");
+  }
+
+  return fs.readFileSync(file);
+}
+
+async function convertImageToSticker(buffer) {
+  const input = tempFile("input");
+  const output = tempFile("webp");
+
+  fs.writeFileSync(input, buffer);
+
+  try {
+    await runFFmpeg([
+      "-y",
+      "-i", input,
+      "-frames:v", "1",
+      "-vf",
+      "scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba",
+      "-c:v", "libwebp",
+      "-quality", "85",
+      "-compression_level", "6",
+      output
+    ]);
+
+    return verifyOutput(output);
+  } finally {
+    removeFile(input);
+    removeFile(output);
+  }
+}
+
+async function convertVideoToSticker(buffer) {
+  const input = tempFile("mp4");
+  const output = tempFile("webp");
+
+  fs.writeFileSync(input, buffer);
+
+  try {
+    await runFFmpeg([
+      "-y",
+      "-i", input,
+      "-t", "8",
+      "-an",
+      "-vf",
+      "fps=12,scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=yuva420p",
+      "-c:v", "libwebp",
+      "-quality", "70",
+      "-compression_level", "4",
+      "-loop", "0",
+      "-preset", "default",
+      output
+    ]);
+
+    return verifyOutput(output);
+  } finally {
+    removeFile(input);
+    removeFile(output);
+  }
+}
+
+async function extractAudio(buffer, voice = false) {
+  const input = tempFile("mp4");
+  const output = tempFile(voice ? "ogg" : "mp3");
+
+  fs.writeFileSync(input, buffer);
+
+  try {
+    const args = [
+      "-y",
+      "-i", input,
+      "-vn",
+      "-t", "120"
+    ];
+
+    if (voice) {
+      args.push(
+        "-c:a", "libopus",
+        "-b:a", "64k",
+        "-ac", "1",
+        "-ar", "48000",
+        "-f", "ogg"
+      );
+    } else {
+      args.push(
+        "-c:a", "libmp3lame",
+        "-b:a", "128k"
+      );
+    }
+
+    args.push(output);
+
+    await runFFmpeg(args);
+
+    return verifyOutput(output);
+  } finally {
+    removeFile(input);
+    removeFile(output);
+  }
+}
+
+async function downloadImage(url) {
+  const response = await axios.get(url, {
+    responseType: "arraybuffer",
+    timeout: 25000,
+    maxContentLength: 15 * 1024 * 1024,
+    headers: HEADERS
+  });
+
+  return Buffer.from(response.data);
+}
+
+async function sendSticker(sock, from, m, buffer) {
+  return sock.sendMessage(
+    from,
+    { sticker: buffer },
+    { quoted: m }
+  );
+}
+
+async function sendTTS(sock, from, m, text) {
+  if (!text) {
+    throw new Error("Enter text after tts.");
+  }
+
+  if (text.length > 200) {
+    throw new Error("TTS text must not exceed 200 characters.");
+  }
+
+  const url =
+    "https://translate.google.com/translate_tts" +
+    `?ie=UTF-8&client=tw-ob&tl=en&q=${encodeURIComponent(text)}`;
+
+  const response = await axios.get(url, {
+    responseType: "arraybuffer",
+    timeout: 30000,
+    headers: HEADERS,
+    maxContentLength: 5 * 1024 * 1024
+  });
+
+  const audio = Buffer.from(response.data);
+
+  if (audio.length < 100) {
+    throw new Error("TTS provider returned invalid audio.");
+  }
+
+  return sock.sendMessage(
+    from,
+    {
+      audio,
+      mimetype: "audio/mpeg",
+      ptt: false
+    },
+    { quoted: m }
+  );
+}
+
+// Actual public image sources, not generated placeholder images.
+const PRESETS = {
+  hug: ["waifu", "hug"],
+  pat: ["waifu", "pat"],
+  slap: ["waifu", "slap"],
+  dance: ["waifu", "dance"],
+  love: ["waifu", "waifu"],
+  happy: ["waifu", "happy"],
+  sad: ["waifu", "cry"],
+  laugh: ["waifu", "smile"],
+  cry: ["waifu", "cry"],
+  hello: ["waifu", "wave"],
+  bye: ["waifu", "wave"],
+  birthday: ["waifu", "happy"],
+  thankyou: ["waifu", "smile"],
+  sorry: ["waifu", "cry"],
+  funny: ["waifu", "smile"],
+  cat: ["cat"],
+  dog: ["dog"],
+  anime: ["waifu", "waifu"],
+  meme: ["meme"],
+  fire: ["waifu", "smile"],
+  cool: ["waifu", "smug"],
+  random: ["waifu", "waifu"]
+};
+
+async function getPresetImage(name) {
+  const preset = PRESETS[name];
+
+  if (!preset) {
+    throw new Error("Unknown sticker preset.");
+  }
+
+  let url;
+
+  if (preset[0] === "waifu") {
+    const response = await axios.get(
+      `https://api.waifu.pics/sfw/${preset[1]}`,
+      {
+        timeout: 20000,
+        headers: HEADERS
+      }
+    );
+
+    url = response.data?.url;
+  }
+
+  if (preset[0] === "cat") {
+    const response = await axios.get(
+      "https://api.thecatapi.com/v1/images/search",
+      {
+        timeout: 20000,
+        headers: HEADERS
+      }
+    );
+
+    url = response.data?.[0]?.url;
+  }
+
+  if (preset[0] === "dog") {
+    const response = await axios.get(
+      "https://dog.ceo/api/breeds/image/random",
+      {
+        timeout: 20000,
+        headers: HEADERS
+      }
+    );
+
+    url = response.data?.message;
+  }
+
+  if (preset[0] === "meme") {
+    const response = await axios.get(
+      "https://meme-api.com/gimme",
+      {
+        timeout: 20000,
+        headers: HEADERS
+      }
+    );
+
+    url = response.data?.url;
+  }
+
+  if (!url || !/^https?:\/\//i.test(url)) {
+    throw new Error("Preset image provider returned no valid image.");
+  }
+
+  return downloadImage(url);
+}
+
+const HELP = `
+╭━━〔 🎵 AUDIO STICKER 〕━━╮
+
+Reply to media or use these commands:
+
+1. .audiosticker
+2. .audiosticker add
+3. .audiosticker sticker
+4. .audiosticker audio
+5. .audiosticker video
+6. .audiosticker extract
+7. .audiosticker voice
+8. .audiosticker hug
+9. .audiosticker pat
+10. .audiosticker slap
+11. .audiosticker dance
+12. .audiosticker love
+13. .audiosticker happy
+14. .audiosticker sad
+15. .audiosticker laugh
+16. .audiosticker cry
+17. .audiosticker hello
+18. .audiosticker bye
+19. .audiosticker birthday
+20. .audiosticker thankyou
+21. .audiosticker sorry
+22. .audiosticker funny
+23. .audiosticker cat
+24. .audiosticker dog
+25. .audiosticker anime
+26. .audiosticker meme
+27. .audiosticker fire
+28. .audiosticker cool
+29. .audiosticker random
+30. .audiosticker tts Hello there
+
+NOTE:
+A WhatsApp sticker cannot contain sound.
+The main command sends a sticker and a separate audio message.
+
+Powered By FACELESS TECH
+╰━━━━━━━━━━━━━━━━━━━━━━╯
+`;
 
 module.exports = {
   name: "audiosticker",
-  aliases: ["addaudiosticker", "addaudio", "as", "audios"],
-  desc: "30 audio sticker cmds in one file",
+  aliases: [
+    "addaudiosticker",
+    "addaudio",
+    "as",
+    "audios"
+  ],
+  desc: "30-in-1 audio and sticker tools",
   category: "Media",
   ownerOnly: false,
+
   execute: async (a, b, c) => {
     let sock, m, args, from, reply;
-    if (a && a.sock) { ({ sock, m, args = [], from, reply } = a); }
-    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; reply = ctx.reply || m?.reply; }
-    if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
 
-    // ✅ FIX 1: If no arg + reply to video = MAIN, not list
-    const ctxInfo = m.message?.extendedTextMessage?.contextInfo || m.message?.videoMessage?.contextInfo || m.message?.imageMessage?.contextInfo || {};
-    const q = ctxInfo.quotedMessage;
-    const hasMedia = !!(m.message?.videoMessage || m.message?.imageMessage || q?.videoMessage || q?.imageMessage);
+    if (a && a.sock) {
+      ({
+        sock,
+        m,
+        args = [],
+        from,
+        reply
+      } = a);
+    } else {
+      sock = a;
+      m = b;
 
-    let sub = (args[0] || "").toLowerCase();
-    if (!sub && hasMedia) sub = "add"; // <-- main fix
-    if (!sub) sub = "list";
-    const text = args.slice(1).join(" ");
+      const context = c || {};
 
-    const list = `🎵 *AUDIO STICKER - 30*\n\nWhatsApp sticker = NO sound.\nBot sends Sticker + Audio together.\n\n` +
-    `1. .audiosticker - Reply to video = Sticker + Audio\n2. .audiosticker add - Same as 1\n3. .audiosticker sticker - Video to sticker only\n4. .audiosticker audio - Video to audio only\n5. .audiosticker video - Video with sound\n6. .audiosticker extract - Extract audio\n7. .audiosticker voice - As voice note\n8. .audiosticker hug\n9. .audiosticker pat\n10. .audiosticker slap\n11. .audiosticker dance\n12. .audiosticker love\n13. .audiosticker happy\n14. .audiosticker sad\n15. .audiosticker laugh\n16. .audiosticker cry\n17. .audiosticker hello\n18. .audiosticker bye\n19. .audiosticker birthday\n20. .audiosticker thankyou\n21. .audiosticker sorry\n22. .audiosticker funny\n23. .audiosticker cat\n24. .audiosticker dog\n25. .audiosticker anime\n26. .audiosticker meme\n27. .audiosticker fire\n28. .audiosticker cool\n29. .audiosticker random\n30. .audiosticker tts <text>`;
+      args = context.args || [];
+      from = context.from || m?.chat || m?.from;
+      reply = context.reply || m?.reply;
+    }
 
-    if (sub === "list" || sub === "help") return reply(list);
+    if (!sock || !m || !from) return;
 
-    // ✅ FIX 2: Correct quoted download - use m.quoted if loader get am, else build from contextInfo
-    const getVideoBuf = async () => {
-      let target = null, isImage = false;
-      if (m.message?.videoMessage) target = m;
-      else if (m.message?.imageMessage) { target = m; isImage = true; }
-      else if (q?.videoMessage) target = { key: { remoteJid: from, id: ctxInfo.stanzaId, participant: ctxInfo.participant, fromMe: false }, message: q };
-      else if (q?.imageMessage) { target = { key: { remoteJid: from, id: ctxInfo.stanzaId, participant: ctxInfo.participant, fromMe: false }, message: q }; isImage = true; }
-      else if (m.quoted?.message?.videoMessage) target = m.quoted;
-      else if (m.quoted?.message?.imageMessage) { target = m.quoted; isImage = true; }
-      if (!target) return null;
-      const buf = await downloadMediaMessage(target, "buffer", {}, { logger: { level: "silent" } });
-      return { buf: Buffer.from(buf), isImage };
-    };
+    if (!reply) {
+      reply = async text => sock.sendMessage(
+        from,
+        { text },
+        { quoted: m }
+      );
+    }
 
-    const videoToSticker = async (videoBuf) => {
-      if (!await checkFfmpeg()) throw new Error("ffmpeg not installed on server. Use .audiosticker audio for now, or tell host to install ffmpeg.");
-      const inF = tmpFile("mp4"), outF = tmpFile("webp");
-      fs.writeFileSync(inF, videoBuf);
-      try {
-        await run(`ffmpeg -y -i "${inF}" -t 10 -vf "scale=512:512:force_original_aspect_ratio=decrease,fps=15,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=white" -c:v libwebp -loop 0 -preset default -an -vsync 0 "${outF}"`);
-        return fs.readFileSync(outF);
-      } finally { clean(inF); clean(outF); }
-    };
-    const videoToAudio = async (videoBuf) => {
-      if (!await checkFfmpeg()) throw new Error("ffmpeg not installed on server.");
-      const inF = tmpFile("mp4"), outF = tmpFile("m4a");
-      fs.writeFileSync(inF, videoBuf);
-      try { await run(`ffmpeg -y -i "${inF}" -t 60 -vn -c:a aac -b:a 128k "${outF}"`); return fs.readFileSync(outF); }
-      finally { clean(inF); clean(outF); }
-    };
-    const imageToSticker = async (imgBuf) => {
-      if (!await checkFfmpeg()) return imgBuf;
-      const inF = tmpFile("jpg"), outF = tmpFile("webp");
-      fs.writeFileSync(inF, imgBuf);
-      try { await run(`ffmpeg -y -i "${inF}" -vf "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=white" -c:v libwebp -q:v 80 "${outF}"`); return fs.readFileSync(outF); }
-      finally { clean(inF); clean(outF); }
-    };
-    const sendUrlStickerPlusTTS = async (imgUrl, ttsText) => {
-      const r = await axios.get(imgUrl, { responseType: "arraybuffer", timeout: 15000, headers: { "User-Agent": "Mozilla/5.0" } });
-      const stickerBuf = await imageToSticker(Buffer.from(r.data));
-      await sock.sendMessage(from, { sticker: stickerBuf }, { quoted: m });
-      if (ttsText) {
-        const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(ttsText)}&tl=en&client=tw-ob`;
-        const ar = await axios.get(ttsUrl, { responseType: "arraybuffer", timeout: 15000, headers: { "User-Agent": "Mozilla/5.0" } });
-        await sock.sendMessage(from, { audio: Buffer.from(ar.data), mimetype: "audio/mp4", ptt: true }, { quoted: m });
-      }
-    };
+    const command = String(args[0] || "").toLowerCase();
+    const text = args.slice(1).join(" ").trim();
+
+    const context = getContext(m);
+    const currentMedia = identifyMedia(m.message);
+    const quotedMedia = identifyMedia(context.quotedMessage);
+    const hasMedia = Boolean(currentMedia || quotedMedia);
+
+    let sub = command;
+
+    if (!sub && hasMedia) {
+      sub = "add";
+    }
+
+    if (!sub) {
+      sub = "list";
+    }
+
+    if (["help", "list", "menu"].includes(sub)) {
+      return reply(HELP);
+    }
 
     try {
-      if (sub === "add" || sub === "audiosticker" || sub === "addaudiosticker") {
-        const got = await getVideoBuf();
-        if (!got) return reply(`❌ Reply to a VIDEO with .audiosticker\n\n${list}`);
-        await reply("⏳ Making audio sticker...");
-        if (got.isImage) {
-          const s = await imageToSticker(got.buf);
-          return await sock.sendMessage(from, { sticker: s }, { quoted: m });
-        }
-        const stickerBuf = await videoToSticker(got.buf);
-        const audioBuf = await videoToAudio(got.buf);
-        await sock.sendMessage(from, { sticker: stickerBuf }, { quoted: m });
-        await sock.sendMessage(from, { audio: audioBuf, mimetype: "audio/mp4", ptt: true }, { quoted: m });
-        return reply("✅ Sticker + Audio sent!");
-      }
-      if (sub === "sticker") {
-        const got = await getVideoBuf(); if (!got) return reply("❌ Reply to video with .audiosticker sticker");
-        const s = got.isImage ? await imageToSticker(got.buf) : await videoToSticker(got.buf);
-        return await sock.sendMessage(from, { sticker: s }, { quoted: m });
-      }
-      if (sub === "audio" || sub === "extract") {
-        const got = await getVideoBuf(); if (!got || got.isImage) return reply("❌ Reply to video with .audiosticker audio");
-        const audioBuf = await videoToAudio(got.buf);
-        return await sock.sendMessage(from, { audio: audioBuf, mimetype: "audio/mp4", ptt: false }, { quoted: m });
-      }
-      if (sub === "video") {
-        const got = await getVideoBuf(); if (!got) return reply("❌ Reply to video with .audiosticker video");
-        return await sock.sendMessage(from, { video: got.buf, caption: "🎬 Video with sound" }, { quoted: m });
-      }
-      if (sub === "voice") {
-        const got = await getVideoBuf(); if (!got || got.isImage) return reply("❌ Reply to video with .audiosticker voice");
-        const audioBuf = await videoToAudio(got.buf);
-        return await sock.sendMessage(from, { audio: audioBuf, mimetype: "audio/mp4", ptt: true }, { quoted: m });
+      if (sub === "tts") {
+        await reply("🗣️ Generating speech...");
+
+        await sendTTS(
+          sock,
+          from,
+          m,
+          text
+        );
+
+        return;
       }
 
-      const PRESETS = {
-        hug: ["https://api.waifu.pics/sfw/hug", "Hug!"], pat: ["https://api.waifu.pics/sfw/pat", "Pat pat!"],
-        slap: ["https://api.waifu.pics/sfw/slap", "Slap!"], dance: ["https://api.waifu.pics/sfw/dance", "Let's dance!"],
-        love: ["https://picsum.photos/512/512?random=love", "I love you!"], happy: ["https://picsum.photos/512/512?random=happy", "Happy!"],
-        sad: ["https://picsum.photos/512/512?random=sad", "So sad"], laugh: ["https://picsum.photos/512/512?random=laugh", "Ha ha ha!"],
-        cry: ["https://picsum.photos/512/512?random=cry", "Crying"], hello: ["https://picsum.photos/512/512?random=hello", "Hello!"],
-        bye: ["https://picsum.photos/512/512?random=bye", "Bye bye!"], birthday: ["https://picsum.photos/512/512?random=birthday", "Happy Birthday!"],
-        thankyou: ["https://picsum.photos/512/512?random=thankyou", "Thank you!"], sorry: ["https://picsum.photos/512/512?random=sorry", "Sorry!"],
-        funny: ["https://picsum.photos/512/512?random=funny", "So funny!"],
-        cat: ["https://api.thecatapi.com/v1/images/search", "Meow!"], dog: ["https://dog.ceo/api/breeds/image/random", "Woof!"],
-        anime: ["https://api.waifu.pics/sfw/waifu", "Anime!"], meme: ["https://meme-api.com/gimme", "Meme!"],
-        fire: ["https://picsum.photos/512/512?random=fire", "Fire!"], cool: ["https://picsum.photos/512/512?random=cool", "Cool!"],
-        random: ["https://picsum.photos/512/512", "Random!"],
-      };
       if (PRESETS[sub]) {
-        await reply("⏳ Making audio sticker...");
-        let imgUrl = PRESETS[sub][0];
-        // ✅ FIX 3: Each API get different JSON shape
-        if (imgUrl.includes("thecatapi")) {
-          const r = await axios.get(imgUrl, { timeout: 15000 }); imgUrl = r.data?.[0]?.url;
-        } else if (imgUrl.includes("dog.ceo")) {
-          const r = await axios.get(imgUrl, { timeout: 15000 }); imgUrl = r.data?.message;
-        } else if (imgUrl.includes("waifu.pics")) {
-          const r = await axios.get(imgUrl, { timeout: 15000 }); imgUrl = r.data?.url;
-        } else if (imgUrl.includes("meme-api")) {
-          const r = await axios.get(imgUrl, { timeout: 15000 }); imgUrl = r.data?.url;
+        if (!await checkFFmpeg()) {
+          return reply("❌ FFmpeg is required to create WebP stickers.");
         }
-        if (!imgUrl) throw new Error("Could not fetch image");
-        return await sendUrlStickerPlusTTS(imgUrl, PRESETS[sub][1]);
+
+        await reply(`⏳ Creating ${sub} sticker...`);
+
+        const image = await getPresetImage(sub);
+        const sticker = await convertImageToSticker(image);
+
+        await sendSticker(sock, from, m, sticker);
+
+        return;
       }
-      if (sub === "tts") {
-        if (!text && !args.join(" ")) return reply("Usage: .audiosticker tts Hello");
-        const ttsText = text || args.join(" ");
-        // If user type .as tts Hello, args[0]=tts, text = Hello - handled. If .as tts alone, use args[1..]
-        return await sendUrlStickerPlusTTS(`https://picsum.photos/512/512?random=${encodeURIComponent(ttsText)}`, ttsText);
+
+      const supported = [
+        "add",
+        "audiosticker",
+        "addaudiosticker",
+        "sticker",
+        "audio",
+        "extract",
+        "voice",
+        "video"
+      ];
+
+      if (!supported.includes(sub)) {
+        return reply(`❌ Unknown command.\n\n${HELP}`);
       }
-      return reply(`❌ Unknown.\n${list}`);
-    } catch (e) {
-      console.log("[AUDIOSTICKER ERROR]", e.message);
-      return reply(`❌ Error: ${e.message}\nTry video < 10 sec.`);
+
+      const media = await getMedia(sock, m, from);
+
+      if (!media) {
+        return reply(
+          "❌ Send or reply to a video, image or audio message.\n\n" +
+          "Use .audiosticker for the combined operation."
+        );
+      }
+
+      if (sub === "video") {
+        if (media.type !== "video") {
+          return reply("❌ Reply to a video for this command.");
+        }
+
+        return sock.sendMessage(
+          from,
+          {
+            video: media.buffer,
+            mimetype: "video/mp4",
+            caption: "🎬 FACELESS VIDEO"
+          },
+          { quoted: m }
+        );
+      }
+
+      if (sub === "audio" || sub === "extract" || sub === "voice") {
+        if (!["video", "audio"].includes(media.type)) {
+          return reply("❌ This operation requires video or audio.");
+        }
+
+        if (!await checkFFmpeg()) {
+          return reply("❌ FFmpeg is not installed on this server.");
+        }
+
+        await reply("⏳ Extracting audio...");
+
+        const voice = sub === "voice";
+        const audio = await extractAudio(media.buffer, voice);
+
+        return sock.sendMessage(
+          from,
+          {
+            audio,
+            mimetype: voice ? "audio/ogg; codecs=opus" : "audio/mpeg",
+            ptt: voice,
+            fileName: voice ? undefined : "faceless-audio.mp3"
+          },
+          { quoted: m }
+        );
+      }
+
+      if (sub === "sticker") {
+        if (!["video", "image"].includes(media.type)) {
+          return reply("❌ Reply to an image or video.");
+        }
+
+        if (!await checkFFmpeg()) {
+          return reply("❌ FFmpeg is not installed on this server.");
+        }
+
+        await reply("⏳ Creating sticker...");
+
+        const sticker = media.type === "image"
+          ? await convertImageToSticker(media.buffer)
+          : await convertVideoToSticker(media.buffer);
+
+        return sendSticker(sock, from, m, sticker);
+      }
+
+      if (sub === "add" ||
+          sub === "audiosticker" ||
+          sub === "addaudiosticker") {
+
+        if (media.type === "image") {
+          if (!await checkFFmpeg()) {
+            return reply("❌ FFmpeg is not installed on this server.");
+          }
+
+          await reply("⏳ Converting image to sticker...");
+
+          const sticker = await convertImageToSticker(media.buffer);
+
+          await sendSticker(sock, from, m, sticker);
+
+          return reply(
+            "ℹ️ Image converted to sticker. Images do not contain audio."
+          );
+        }
+
+        if (media.type !== "video") {
+          return reply("❌ Reply to a video for sticker + audio.");
+        }
+
+        if (!await checkFFmpeg()) {
+          return reply("❌ FFmpeg is not installed on this server.");
+        }
+
+        await reply("⏳ Creating animated sticker and extracting audio...");
+
+        const sticker = await convertVideoToSticker(media.buffer);
+        const audio = await extractAudio(media.buffer, true);
+
+        await sendSticker(sock, from, m, sticker);
+
+        await sock.sendMessage(
+          from,
+          {
+            audio,
+            mimetype: "audio/ogg; codecs=opus",
+            ptt: true
+          },
+          { quoted: m }
+        );
+
+        return reply("✅ Animated sticker and voice audio sent!");
+      }
+
+    } catch (error) {
+      console.error("[FACELESS AUDIOSTICKER]", error);
+
+      return reply(
+        `❌ *AUDIO STICKER ERROR*\n\n${error.message}`
+      );
     }
   }
 };
