@@ -1,158 +1,278 @@
-// Commands/welcome.js - .welcome on = send welcome - Works with loader (auto attach)
+
 const axios = require("axios");
 const fs = require("fs");
 const path = require("path");
-function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
 
-const DB = path.join("./database", "welcome.json");
+const DB = path.join(process.cwd(), "database", "welcome.json");
 const WELCOME_VIDEO = "https://files.catbox.moe/689iu4.mp4";
 
-function loadDB() { try { if (fs.existsSync(DB)) return JSON.parse(fs.readFileSync(DB, "utf8")); } catch {} return {}; }
-function saveDB(d) { fs.mkdirSync("./database", { recursive: true }); fs.writeFileSync(DB, JSON.stringify(d, null, 2)); }
-function isOn(chat) { return loadDB()[chat] === true; }
+const attachedSockets = new WeakSet();
 
-function getAllParticipantIds(p) {
-  const ids = new Set();
-  const add = (v) => { const d = digits(v); if (d) ids.add(d); };
-  add(p.id); add(p.lid); add(p.phoneNumber); add(p.jid); add(p.pn);
-  if (p.id) add(String(p.id).split(":")[0].split("@")[0]);
-  if (p.lid) add(String(p.lid).split(":")[0].split("@")[0]);
-  return ids;
+function loadDB() {
+  try {
+    if (fs.existsSync(DB)) {
+      return JSON.parse(fs.readFileSync(DB, "utf8"));
+    }
+  } catch (e) {
+    console.log("[WLC DB]", e.message);
+  }
+  return {};
 }
-function getAllSenderIds(m, sender) {
-  const ids = new Set();
-  const add = (v) => { const d = digits(v); if (d) ids.add(d); };
-  add(sender); add(m?.sender); add(m?.key?.participant); add(m?.key?.participantAlt);
-  return ids;
+
+function saveDB(db) {
+  fs.mkdirSync(path.dirname(DB), { recursive: true });
+  fs.writeFileSync(DB, JSON.stringify(db, null, 2));
+}
+
+function isOn(chat) {
+  return loadDB()[chat] === true;
+}
+
+function normalizeJid(value) {
+  return String(value || "").split(":")[0].toLowerCase();
+}
+
+function digits(value) {
+  return normalizeJid(value).split("@")[0].replace(/\D/g, "");
+}
+
+function getParticipant(participants, jid) {
+  const target = digits(jid);
+
+  return participants.find(p => {
+    const ids = [
+      p.id,
+      p.lid,
+      p.phoneNumber,
+      p.jid,
+      p.pn
+    ];
+
+    return ids.some(id =>
+      normalizeJid(id) === normalizeJid(jid) ||
+      (target && digits(id) === target)
+    );
+  });
 }
 
 async function sendWelcome(sock, chat, jid) {
   try {
     const metadata = await sock.groupMetadata(chat);
-    const user = digits(jid);
-    const userP = metadata.participants.find(p => getAllParticipantIds(p).has(user));
-    const userJid = userP?.id || jid;
+    const participant = getParticipant(metadata.participants || [], jid);
+
+    const userJid = participant?.id || jid;
+    const user = digits(userJid);
+
+    if (!user) {
+      console.log("[WLC] Could not identify joining member.");
+      return;
+    }
+
     const groupName = metadata.subject || "Group";
     const members = metadata.participants.length;
+
     const caption =
-`╭───〔 🎉 *W E L C O M E* 〕───╮\n` +
-`│\n` +
-`│  👋  *@${user} joined...*\n` +
-`│\n` +
-`│  ✦ ──── ✦ ──── ✦\n` +
-`│\n` +
-`│  🏠  *${groupName}*\n` +
-`│  👥  *Members now:* ${members}\n` +
-`│  🎉  *Welcome to the family...*\n` +
-`│\n` +
-`│  ✦ ──── ✦ ──── ✦\n` +
-`│\n` +
-`│  📖  *Read group rules & enjoy!*\n` +
-`│  ✨  *Make yourself at home.*\n` +
-`│\n` +
-`╰───〔 🎉 *WELCOME TO THE GROUP* 〕───╯`;
+`╭───〔 🎉 *W E L C O M E* 〕───╮
+│
+│ 👋 *@${user} joined...*
+│
+│ ✦ ──── ✦ ──── ✦
+│
+│ 🏠 *${groupName}*
+│ 👥 *Members now:* ${members}
+│ 🎉 *Welcome to the family...*
+│
+│ ✦ ──── ✦ ──── ✦
+│
+│ 📖 *Read group rules & enjoy!*
+│ ✨ *Make yourself at home.*
+│
+╰───〔 🎉 *WELCOME TO THE GROUP* 〕───╯`;
+
     try {
-      const r = await axios.get(WELCOME_VIDEO, { responseType: "arraybuffer", timeout: 20000, headers: { "User-Agent": "Mozilla/5.0" } });
-      await sock.sendMessage(chat, { video: Buffer.from(r.data), caption, mentions: [userJid], gifPlayback: true, mimetype: "video/mp4" });
-    } catch {
-      await sock.sendMessage(chat, { text: caption, mentions: [userJid] });
+      const response = await axios.get(WELCOME_VIDEO, {
+        responseType: "arraybuffer",
+        timeout: 20000,
+        headers: { "User-Agent": "Mozilla/5.0" }
+      });
+
+      await sock.sendMessage(chat, {
+        video: Buffer.from(response.data),
+        caption,
+        mentions: [userJid],
+        gifPlayback: true,
+        mimetype: "video/mp4"
+      });
+    } catch (error) {
+      console.log("[WLC VIDEO] Video unavailable, sending text.");
+      await sock.sendMessage(chat, {
+        text: caption,
+        mentions: [userJid]
+      });
     }
+
     console.log(`[WLC SENT] @${user} in ${groupName}`);
-  } catch (e) { console.log("[WLC ERROR]", e.message); }
+  } catch (error) {
+    console.log("[WLC ERROR]", error.message);
+  }
 }
 
+// Automatic group join listener
 async function onGroupUpdate(sock, update) {
   try {
-    if (!update || !update.participants) return;
-    const action = String(update.action || "").toLowerCase();
-    if (action !== "add" && action !== "join") return;
+    if (!update || !update.id || !Array.isArray(update.participants)) {
+      return;
+    }
+
     const chat = update.id;
-    if (!chat || !chat.endsWith("@g.us")) return;
-    if (!isOn(chat)) { console.log(`[WLC SKIP] ${chat} - OFF, run .welcome on`); return; }
+    const action = String(update.action || "").toLowerCase();
+
+    if (!chat.endsWith("@g.us")) return;
+    if (action !== "add" && action !== "join") return;
+
+    if (!isOn(chat)) {
+      console.log(`[WLC SKIP] Welcome OFF in ${chat}`);
+      return;
+    }
+
     for (const jid of update.participants) {
-      if (digits(jid) === digits(sock.user?.id) || digits(jid) === digits(sock.user?.lid)) continue;
-      await new Promise(r => setTimeout(r, 800));
+      if (!jid) continue;
+
+      // Ignore the bot itself.
+      const botIds = [
+        sock.user?.id,
+        sock.user?.lid
+      ].filter(Boolean);
+
+      if (botIds.some(id =>
+        normalizeJid(id) === normalizeJid(jid)
+      )) continue;
+
+      await new Promise(resolve => setTimeout(resolve, 800));
+
+      if (!isOn(chat)) break;
+
       await sendWelcome(sock, chat, jid);
     }
-  } catch (e) { console.log("[WLC EV]", e.message); }
+  } catch (error) {
+    console.log("[WLC EVENT ERROR]", error.message);
+  }
 }
 
-// ✅ LOADER GO CALL THIS AUTO - no manual line for index.js
+// Attach once for each bot socket/session.
 function attach(sock) {
-  if (!sock || !sock.ev) return;
-  if (sock._welcomeAttached) return;
-  sock._welcomeAttached = true;
-  sock.ev.on("group-participants.update", (update) => onGroupUpdate(sock, update));
-  console.log("[WELCOME] Listener attached ✅");
+  if (!sock?.ev || attachedSockets.has(sock)) return;
+
+  attachedSockets.add(sock);
+
+  sock.ev.on("group-participants.update", update => {
+    onGroupUpdate(sock, update);
+  });
+
+  console.log("[WELCOME] Automatic listener attached ✅");
 }
 
 module.exports = {
   name: "welcome",
   aliases: ["wlc", "wel"],
-  desc: "Welcome new members - .welcome on/off",
+  desc: "Automatic group welcome messages",
   category: "Group",
   ownerOnly: false,
-  attachEngine: attach, // <-- your loader dey call this
+
   attach,
-  onGroupUpdate,
+  attachEngine: attach,
 
-  // ✅ BACKUP: Loader wey call onMessage for every message go attach am too
-  onMessage: async ({ sock, m, from }) => {
+  execute: async ({
+    sock,
+    m,
+    args = [],
+    from,
+    sender,
+    reply,
+    isOwner
+  }) => {
+    if (!reply) {
+      reply = text =>
+        sock.sendMessage(from, { text }, { quoted: m });
+    }
+
+    if (!from?.endsWith("@g.us")) {
+      return reply("❌ This command only works in groups.");
+    }
+
+    let metadata;
+
     try {
-      attach(sock);
-      if (m && from && String(from).endsWith("@g.us")) {
-        const stub = m.messageStubType;
-        if (stub === 27 || stub === "GROUP_PARTICIPANT_ADD") {
-          if (!isOn(from)) return;
-          const params = m.messageStubParameters || [];
-          for (const jid of params) {
-            if (digits(jid) === digits(sock.user?.id)) continue;
-            await sendWelcome(sock, from, jid);
-          }
-        }
+      metadata = await sock.groupMetadata(from);
+    } catch {
+      return reply("❌ Cannot retrieve group information.");
+    }
+
+    const senderIds = [
+      sender,
+      m?.sender,
+      m?.key?.participant,
+      m?.key?.participantAlt
+    ].filter(Boolean);
+
+    const admin = metadata.participants.some(p => {
+      if (p.admin !== "admin" && p.admin !== "superadmin") {
+        return false;
       }
-    } catch {}
-  },
 
-  execute: async (a, b, c) => {
-    let sock, m, args, from, sender, reply, isOwner;
-    if (a && a.sock) { ({ sock, m, args = [], from, sender, reply, isOwner } = a); }
-    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; reply = ctx.reply || m?.reply; isOwner = ctx.isOwner; }
-    if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
-    const chat = from;
-    if (!chat || !chat.endsWith("@g.us")) return reply("❌ Groups only. Go group, type .welcome on");
+      return senderIds.some(id =>
+        normalizeJid(id) === normalizeJid(p.id) ||
+        (digits(id) && digits(id) === digits(p.id)) ||
+        (p.lid && normalizeJid(id) === normalizeJid(p.lid)) ||
+        (p.phoneNumber && digits(id) === digits(p.phoneNumber))
+      );
+    });
 
-    let isAdmin = false;
-    try {
-      const meta = await sock.groupMetadata(chat);
-      const ids = getAllSenderIds(m, sender);
-      for (const p of meta.participants) {
-        if (p.admin === "admin" || p.admin === "superadmin") {
-          const pIds = getAllParticipantIds(p);
-          for (const id of ids) if (pIds.has(id)) isAdmin = true;
-        }
-      }
-    } catch {}
-    const isBotOwner = isOwner || m?.isOwner || m?.key?.fromMe;
-    if (!isAdmin && !isBotOwner) return reply("⛔ Only group admins fit turn welcome on/off.");
+    const botOwner = Boolean(
+      isOwner || m?.isOwner || m?.key?.fromMe
+    );
 
-    const sub = (args[0] || "status").toLowerCase();
+    if (!admin && !botOwner) {
+      return reply("⛔ Only group admins can change welcome settings.");
+    }
+
+    const sub = String(args[0] || "status").toLowerCase();
     const db = loadDB();
 
     if (sub === "on") {
-      db[chat] = true; saveDB(db); attach(sock);
-      await sendWelcome(sock, chat, sender);
-      return reply("✅ *WELCOME ON*\n\nNew member join → bot go send welcome video + message.\nTest welcome don send above 👆");
+      db[from] = true;
+      saveDB(db);
+      attach(sock);
+
+      return reply(
+        "✅ *WELCOME ACTIVATED*\n\n" +
+        "New member joins → automatic welcome video + message.\n\n" +
+        "👋 The bot will welcome the next person who joins."
+      );
     }
+
     if (sub === "off") {
-      db[chat] = false; saveDB(db);
-      return reply("❌ *WELCOME OFF*");
+      db[from] = false;
+      saveDB(db);
+
+      return reply("❌ *WELCOME DEACTIVATED*\n\nAutomatic welcome messages are now OFF.");
     }
+
     if (sub === "test") {
-      if (!isOn(chat)) return reply("❌ Welcome OFF. Run .welcome on first.");
-      await sendWelcome(sock, chat, sender);
-      return reply("✅ Test welcome sent!");
+      if (!isOn(from)) {
+        return reply("❌ Welcome is OFF. Use .welcome on first.");
+      }
+
+      await sendWelcome(sock, from, sender);
+      return reply("✅ Welcome test sent.");
     }
-    return reply(`🎉 *WELCOME*\n\nStatus: ${isOn(chat) ? "ON ✅" : "OFF ❌"}\n\n.welcome on - Turn ON\n.welcome off - Turn OFF\n.welcome test - Test am`);
+
+    return reply(
+      `🎉 *WELCOME SETTINGS*\n\n` +
+      `Status: ${isOn(from) ? "ON ✅" : "OFF ❌"}\n\n` +
+      `.welcome on\n` +
+      `.welcome off\n` +
+      `.welcome test`
+    );
   }
 };
