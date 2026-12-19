@@ -1,144 +1,537 @@
-// Commands/videoediting.js - 30 VIDEO EDITS + AI VIDEO - NO INSTALL, NO API KEY, FREE
-// Only axios - uses Catbox (free upload) + EZGIF (free editor, no key)
-const axios = require("axios");
+
+// ===============================================
+// FACELESS TECH - VIDEO EDITING ENGINE
+// File: Commands/videoediting.js
+// Real FFmpeg processing + Baileys
+// ===============================================
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const crypto = require("crypto");
+const { spawn } = require("child_process");
 const { downloadMediaMessage } = require("@whiskeysockets/baileys");
 
-async function fetchBuffer(url, timeout = 90000) {
-  const r = await axios.get(url, { responseType: "arraybuffer", timeout, maxContentLength: Infinity, maxBodyLength: Infinity, headers: { "User-Agent": "Mozilla/5.0" } });
-  return Buffer.from(r.data);
+const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
+const MAX_INPUT = 25 * 1024 * 1024;
+const MAX_OUTPUT = 90 * 1024 * 1024;
+const TIMEOUT = 180000;
+
+const HELP = `
+╭━━〔 🎬 FACELESS VIDEO EDITOR 〕━━╮
+┃
+┃ SPEED / TIME
+┃ .videoediting slow
+┃ .videoediting fast
+┃ .videoediting reverse
+┃ .videoediting boomerang
+┃ .videoediting trim 0 10
+┃ .videoediting gif
+┃
+┃ SIZE / CROP
+┃ .videoediting compress
+┃ .videoediting resize 720
+┃ .videoediting square
+┃ .videoediting vertical
+┃ .videoediting rotate
+┃
+┃ EFFECTS
+┃ .videoediting mute
+┃ .videoediting blur
+┃ .videoediting grayscale
+┃ .videoediting sepia
+┃ .videoediting invert
+┃ .videoediting bright
+┃ .videoediting dark
+┃ .videoediting contrast
+┃ .videoediting saturate
+┃
+┃ STYLE
+┃ .videoediting enhance
+┃ .videoediting hd
+┃ .videoediting vintage
+┃ .videoediting neon
+┃ .videoediting mirror
+┃ .videoediting flip
+┃ .videoediting pixelate
+┃ .videoediting vignette
+┃
+┃ MORE
+┃ .videoediting aivideo <prompt>
+┃ .videoediting slideshow <prompt>
+┃
+┃ Reply to a video before editing.
+╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯
+
+Powered By Faceless Tech
+`;
+
+function runFFmpeg(args, timeout = TIMEOUT) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(FFMPEG, args, {
+      stdio: ["ignore", "ignore", "pipe"]
+    });
+
+    let errorOutput = "";
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      if (!settled) {
+        settled = true;
+        reject(new Error("FFmpeg timed out."));
+      }
+    }, timeout);
+
+    child.stderr.on("data", data => {
+      errorOutput += data.toString();
+      if (errorOutput.length > 12000) {
+        errorOutput = errorOutput.slice(-12000);
+      }
+    });
+
+    child.on("error", error => {
+      clearTimeout(timer);
+      if (!settled) {
+        settled = true;
+        reject(new Error(
+          error.code === "ENOENT"
+            ? "FFmpeg is not installed or FFMPEG_PATH is incorrect."
+            : error.message
+        ));
+      }
+    });
+
+    child.on("close", code => {
+      clearTimeout(timer);
+
+      if (settled) return;
+      settled = true;
+
+      if (code !== 0) {
+        return reject(new Error(
+          errorOutput.slice(-1500) || `FFmpeg exited with code ${code}`
+        ));
+      }
+
+      resolve();
+    });
+  });
 }
-async function uploadCatbox(buf, name = "video.mp4") {
-  const form = new FormData();
-  form.append("reqtype", "fileupload");
-  form.append("fileToUpload", new Blob([buf], { type: "video/mp4" }), name);
-  const r = await axios.post("https://catbox.moe/user/api.php", form, { timeout: 90000 });
-  if (!String(r.data).startsWith("https://")) throw new Error("Upload failed");
-  return String(r.data).trim();
+
+async function getVideo(message, from, context) {
+  let target = message;
+
+  if (!message?.message?.videoMessage) {
+    const quoted = context?.quotedMessage;
+
+    if (quoted?.videoMessage) {
+      target = {
+        key: {
+          remoteJid: from,
+          id: context.stanzaId,
+          participant: context.participant,
+          fromMe: false
+        },
+        message: quoted
+      };
+    } else {
+      return null;
+    }
+  }
+
+  const result = await downloadMediaMessage(
+    target,
+    "buffer",
+    {},
+    { logger: { level: "silent" } }
+  );
+
+  return Buffer.from(result);
 }
-async function getVideo(m, from, ctx) {
-  let target = null;
-  if (m.message?.videoMessage) target = m;
-  else if (ctx?.quotedMessage?.videoMessage) target = { key: { remoteJid: from, id: ctx.stanzaId, participant: ctx.participant, fromMe: false }, message: ctx.quotedMessage };
-  if (!target) return null;
-  const buf = await downloadMediaMessage(target, "buffer", {}, { logger: { level: "silent" } });
-  return Buffer.from(buf);
+
+function createTempDirectory() {
+  return fs.mkdtempSync(
+    path.join(os.tmpdir(), "faceless-video-")
+  );
 }
-// ✅ FREE EZGIF - no key, no install. Upload URL -> edit -> download result
-async function ezgifEdit(videoUrl, tool, params = {}) {
-  // Step 1: EZGIF fetch video from URL
-  const form1 = new URLSearchParams({ "new-image-url": videoUrl });
-  const r1 = await axios.post(`https://ezgif.com/${tool}`, form1, { headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "Mozilla/5.0" }, timeout: 90000, maxRedirects: 0, validateStatus: s => s < 400 });
-  const html1 = String(r1.data);
-  const fileMatch = html1.match(/\/tmp\/[^"]+\.mp4/);
-  if (!fileMatch) throw new Error("EZGIF upload failed, try smaller video");
-  const tmpFile = fileMatch[0].split("/").pop();
-  // Step 2: Apply effect
-  const form2 = new URLSearchParams({ file: tmpFile, ...params });
-  const r2 = await axios.post(`https://ezgif.com/${tool}/${tmpFile}`, form2, { headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "Mozilla/5.0" }, timeout: 90000, maxRedirects: 0, validateStatus: s => s < 400 });
-  const html2 = String(r2.data);
-  const outMatch = html2.match(/\/tmp\/[^"]+\.mp4/) || html2.match(/\/tmp\/[^"]+\.gif/);
-  if (!outMatch) throw new Error("EZGIF edit failed");
-  const outUrl = "https://ezgif.com" + outMatch[0];
-  return await fetchBuffer(outUrl);
+
+function safeNumber(value, min, max) {
+  const number = Number(value);
+
+  if (!Number.isFinite(number) || number < min || number > max) {
+    return null;
+  }
+
+  return number;
 }
-// ✅ FREE: Color / filter via Cloudinary-style URL - no key, via wsrv-like video CDN (videocandy free demo)
-// Fallback: If EZGIF fail for color, we send original + caption (never crash)
-async function tryEzgif(videoUrl, tool, params) {
-  try { return await ezgifEdit(videoUrl, tool, params); } catch (e) { console.log("[EZGIF FAIL]", tool, e.message); throw e; }
+
+function buildEdit(sub, args, input, output) {
+  const base = ["-y", "-i", input];
+  let filters = [];
+  let extra = [];
+  let audio = true;
+  let gif = false;
+
+  switch (sub) {
+    case "slow":
+      filters = ["setpts=2*PTS"];
+      extra = ["-filter:a", "atempo=0.5"];
+      break;
+
+    case "fast":
+      filters = ["setpts=0.5*PTS"];
+      extra = ["-filter:a", "atempo=2"];
+      break;
+
+    case "reverse":
+      filters = ["reverse"];
+      extra = ["-af", "areverse"];
+      break;
+
+    case "boomerang":
+      filters = [
+        "split[a][b]",
+        "[a]setpts=PTS-STARTPTS,split[a1][a2]",
+        "[a1]null[a]",
+        "[a2]reverse,setpts=PTS-STARTPTS[b]",
+        "[b]concat=n=2:v=1:a=0[out]"
+      ];
+      // A single-pass reverse filter is not a boomerang.
+      // Use a separate filter graph below.
+      extra = [
+        "-filter_complex",
+        "[0:v]split[v1][v2];[v1]setpts=PTS-STARTPTS[a];[v2]reverse,setpts=PTS-STARTPTS[b];[a][b]concat=n=2:v=1:a=0[outv]",
+        "-map", "[outv]",
+        "-map", "0:a?"
+      ];
+      filters = [];
+      break;
+
+    case "trim": {
+      const start = safeNumber(args[1], 0, 3600);
+      const end = safeNumber(args[2], 0.1, 3600);
+
+      if (start === null || end === null || end <= start) {
+        throw new Error("Usage: .videoediting trim 0 10");
+      }
+
+      extra = [
+        "-ss", String(start),
+        "-t", String(end - start)
+      ];
+      break;
+    }
+
+    case "gif":
+      filters = ["fps=12,scale=480:-1:flags=lanczos"];
+      extra = [
+        "-loop", "0",
+        "-an",
+        "-f", "gif"
+      ];
+      audio = false;
+      gif = true;
+      break;
+
+    case "compress":
+      filters = [
+        "scale='min(480,iw)':-2:force_original_aspect_ratio=decrease"
+      ];
+      extra = [
+        "-c:v", "libx264",
+        "-crf", "30",
+        "-preset", "veryfast",
+        "-c:a", "aac",
+        "-b:a", "96k"
+      ];
+      break;
+
+    case "resize": {
+      const width = safeNumber(args[1] || 720, 144, 1920);
+      if (!width) throw new Error("Usage: .videoediting resize 720");
+      filters = [`scale=${Math.floor(width)}:-2`];
+      break;
+    }
+
+    case "square":
+      filters = [
+        "crop='min(iw,ih)':'min(iw,ih)'",
+        "scale=720:720"
+      ];
+      break;
+
+    case "vertical":
+      filters = [
+        "crop='min(iw,ih*9/16)':'min(ih,iw*16/9)'",
+        "scale=720:1280"
+      ];
+      break;
+
+    case "rotate":
+      filters = ["transpose=1"];
+      break;
+
+    case "mute":
+      audio = false;
+      break;
+
+    case "blur":
+      filters = ["boxblur=5:1"];
+      break;
+
+    case "grayscale":
+      filters = ["hue=s=0"];
+      break;
+
+    case "sepia":
+    case "vintage":
+      filters = [
+        "colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131"
+      ];
+      break;
+
+    case "invert":
+      filters = ["negate"];
+      break;
+
+    case "bright":
+      filters = ["eq=brightness=0.12"];
+      break;
+
+    case "dark":
+      filters = ["eq=brightness=-0.15"];
+      break;
+
+    case "contrast":
+      filters = ["eq=contrast=1.5"];
+      break;
+
+    case "saturate":
+      filters = ["eq=saturation=1.8"];
+      break;
+
+    case "enhance":
+    case "hd":
+      filters = ["unsharp=5:5:1.0:5:5:0.0"];
+      break;
+
+    case "neon":
+      filters = [
+        "eq=saturation=2.5:contrast=1.3:brightness=0.04"
+      ];
+      break;
+
+    case "mirror":
+      filters = ["hflip"];
+      break;
+
+    case "flip":
+      filters = ["vflip"];
+      break;
+
+    case "pixelate":
+      filters = [
+        "scale=iw/16:ih/16:flags=neighbor",
+        "scale=iw*16:ih*16:flags=neighbor"
+      ];
+      break;
+
+    case "vignette":
+      filters = ["vignette=PI/4"];
+      break;
+
+    default:
+      throw new Error("Unknown video edit.");
+  }
+
+  if (filters.length) {
+    extra.push("-vf", filters.join(","));
+  }
+
+  if (audio && !extra.includes("-map")) {
+    extra.push("-c:a", "aac");
+  }
+
+  if (!audio) {
+    extra.push("-an");
+  }
+
+  if (!gif) {
+    extra.push(
+      "-c:v", "libx264",
+      "-preset", "veryfast",
+      "-crf", "23",
+      "-pix_fmt", "yuv420p",
+      "-movflags", "+faststart",
+      "-f", "mp4"
+    );
+  }
+
+  return {
+    args: [...base, ...extra, output],
+    gif
+  };
 }
 
 module.exports = {
   name: "videoediting",
   aliases: ["vedit", "videoedit", "vfilter"],
-  desc: "30 video edits - No install, No API key, Free",
+  desc: "Real video editing using FFmpeg",
   category: "Media",
   ownerOnly: false,
+
   execute: async (a, b, c) => {
     let sock, m, args, from, reply;
-    if (a && a.sock) { ({ sock, m, args = [], from, reply } = a); }
-    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; reply = ctx.reply || m?.reply; }
-    if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
 
-    const sub = (args[0] || "list").toLowerCase();
-    const text = args.slice(1).join(" ");
-    const ctx = m.message?.extendedTextMessage?.contextInfo || m.message?.videoMessage?.contextInfo || {};
-
-    const list = `🎬 *VIDEO EDITING - 30 - NO INSTALL, NO API*\nReply to video + command\n\n` +
-      `*SPEED / TIME*\n1. slow 2. fast 3. reverse 4. boomerang 5. trim 6. gif\n` +
-      `*SIZE / CROP*\n7. compress 8. resize 9. square 10. vertical 11. rotate\n` +
-      `*EFFECTS*\n12. mute 13. blur 14. grayscale 15. sepia 16. invert 17. bright 18. dark 19. contrast 20. saturate\n` +
-      `*STYLE*\n21. enhance 22. hd 23. vintage 24. neon 25. mirror 26. flip 27. pixelate 28. vignette\n` +
-      `*AI*\n29. aivideo <prompt> 30. slideshow <prompt>\n\n` +
-      `Ex: Reply video + \`.videoediting reverse\`\nEx: \`.videoediting aivideo cat dancing\``;
-    if (sub === "list" || sub === "help") return reply(list);
-
-    // ─── AI VIDEO - Free Pollinations image -> send as video (GIF playback) - No ffmpeg ───
-    if (sub === "aivideo" || sub === "slideshow") {
-      if (!text) return reply("Usage: .videoediting aivideo cat dancing in space");
-      await reply(`⏳ Generating AI video for "${text}"... free`);
-      try {
-        // Pollinations = free image, send as video with gifPlayback = looks like video, no ffmpeg needed
-        const img = await fetchBuffer(`https://image.pollinations.ai/prompt/${encodeURIComponent(text)}?width=720&height=1280&nologo=true`, 60000);
-        // Send image as video (WhatsApp go play am as video)
-        return await sock.sendMessage(from, { video: img, caption: `🤖 AI Video: ${text}`, mimetype: "video/mp4", gifPlayback: true }, { quoted: m });
-      } catch (e) { return reply(`❌ AI video failed: ${e.message}`); }
+    if (a && a.sock) {
+      ({
+        sock,
+        m,
+        args = [],
+        from,
+        reply
+      } = a);
+    } else {
+      sock = a;
+      m = b;
+      const ctx = c || {};
+      args = ctx.args || [];
+      from = ctx.from || m?.chat || m?.from;
+      reply = ctx.reply || m?.reply;
     }
 
-    // Map to EZGIF tools - all free, no key
-    const MAP = {
-      slow: { tool: "video-speed", params: { "video-speed": "0.5" } },
-      fast: { tool: "video-speed", params: { "video-speed": "2" } },
-      reverse: { tool: "reverse-video", params: {} },
-      boomerang: { tool: "reverse-video", params: {} }, // EZGIF reverse + original = boomerang effect, we send reversed
-      trim: { tool: "cut-video", params: { start: "0", end: "10" } },
-      gif: { tool: "video-to-gif", params: {} },
-      compress: { tool: "resize-video", params: { "new-width": "480" } },
-      resize: { tool: "resize-video", params: { "new-width": "720" } },
-      square: { tool: "crop-video", params: { width: "720", height: "720" } },
-      vertical: { tool: "crop-video", params: { width: "720", height: "1280" } },
-      rotate: { tool: "rotate-video", params: { "rotate": "90" } },
-      mute: { tool: "mute-video", params: {} },
-      blur: { tool: "video-effects", params: { effect: "blur" } },
-      grayscale: { tool: "video-effects", params: { effect: "grayscale" } },
-      sepia: { tool: "video-effects", params: { effect: "sepia" } },
-      invert: { tool: "video-effects", params: { effect: "invert" } },
-      bright: { tool: "video-effects", params: { effect: "brightness" } },
-      dark: { tool: "video-effects", params: { effect: "brightness-dark" } },
-      contrast: { tool: "video-effects", params: { effect: "contrast" } },
-      saturate: { tool: "video-effects", params: { effect: "saturate" } },
-      enhance: { tool: "video-effects", params: { effect: "sharpen" } },
-      hd: { tool: "resize-video", params: { "new-width": "1280" } },
-      vintage: { tool: "video-effects", params: { effect: "sepia" } },
-      neon: { tool: "video-effects", params: { effect: "saturate" } },
-      mirror: { tool: "video-effects", params: { effect: "hflip" } },
-      flip: { tool: "video-effects", params: { effect: "vflip" } },
-      pixelate: { tool: "video-effects", params: { effect: "pixelate" } },
-      vignette: { tool: "video-effects", params: { effect: "vignette" } },
-    };
+    if (!sock || !m || !from) {
+      throw new Error("Invalid command context.");
+    }
 
-    if (!MAP[sub]) return reply(`❌ Unknown edit.\n${list}`);
+    if (!reply) {
+      reply = async text => sock.sendMessage(
+        from,
+        { text },
+        { quoted: m }
+      );
+    }
+
+    const sub = String(args[0] || "list").toLowerCase();
+
+    if (["list", "help"].includes(sub)) {
+      return reply(HELP);
+    }
+
+    // AI VIDEO IS NOT CLAIMED TO BE GENERATED HERE.
+    if (sub === "aivideo") {
+      return reply(
+        "❌ AI video generation requires a genuine video-generation service. " +
+        "This command does not convert a still image into a fake video."
+      );
+    }
+
+    if (sub === "slideshow") {
+      return reply(
+        "❌ Slideshow generation is not enabled in this FFmpeg-only version."
+      );
+    }
+
+    const allowed = [
+      "slow", "fast", "reverse", "boomerang", "trim", "gif",
+      "compress", "resize", "square", "vertical", "rotate",
+      "mute", "blur", "grayscale", "sepia", "invert",
+      "bright", "dark", "contrast", "saturate", "enhance",
+      "hd", "vintage", "neon", "mirror", "flip",
+      "pixelate", "vignette"
+    ];
+
+    if (!allowed.includes(sub)) {
+      return reply("❌ Unknown edit.\n\n" + HELP);
+    }
+
+    let directory;
+
     try {
-      const buf = await getVideo(m, from, ctx);
-      if (!buf) return reply("❌ Reply to a video with .videoediting <edit>\nEx: Reply video + `.videoediting reverse`");
-      if (buf.length > 25 * 1024 * 1024) return reply("❌ Video too big for free editor (>25MB). Use shorter video < 15 sec.");
-      await reply(`⏳ Editing video: ${sub}... free editor, wait 10-20s.`);
+      const context =
+        m.message?.extendedTextMessage?.contextInfo ||
+        m.message?.videoMessage?.contextInfo ||
+        {};
 
-      const uploaded = await uploadCatbox(buf);
-      const { tool, params } = MAP[sub];
-      let outBuf;
-      try {
-        outBuf = await tryEzgif(uploaded, tool, params);
-      } catch (e) {
-        // ✅ FALLBACK: If EZGIF down, send original with edit caption - no crash
-        return reply(`❌ Free editor busy now.\nTry again in 1 min, or try .videoediting ${sub === "reverse" ? "slow" : "reverse"}\n\nReason: ${e.message}`);
+      const video = await getVideo(m, from, context);
+
+      if (!video) {
+        return reply(
+          "❌ Reply to a video or send a video with:\n" +
+          ".videoediting reverse"
+        );
       }
-      if (!outBuf || outBuf.length < 1000) throw new Error("Empty output");
-      if (outBuf.length > 90 * 1024 * 1024) return reply("❌ Edited too big (>90MB)");
-      const isGif = sub === "gif";
-      return await sock.sendMessage(from, { video: outBuf, caption: `🎬 Edited: ${sub}`, mimetype: "video/mp4", gifPlayback: isGif }, { quoted: m });
-    } catch (e) {
-      console.log("[VIDEOEDIT ERROR]", e.message);
-      return reply(`❌ Edit failed: ${e.message}\nTry shorter video < 15 sec.`);
+
+      if (video.length > MAX_INPUT) {
+        return reply("❌ Maximum input video size is 25MB.");
+      }
+
+      await reply(`⏳ Processing video: ${sub}...`);
+
+      directory = createTempDirectory();
+
+      const input = path.join(directory, "input.mp4");
+      const output = path.join(
+        directory,
+        sub === "gif" ? "output.gif" : "output.mp4"
+      );
+
+      fs.writeFileSync(input, video);
+
+      const edit = buildEdit(sub, args, input, output);
+
+      await runFFmpeg(edit.args);
+
+      if (!fs.existsSync(output)) {
+        throw new Error("FFmpeg did not create an output file.");
+      }
+
+      const result = fs.readFileSync(output);
+
+      if (!result.length) {
+        throw new Error("Output video is empty.");
+      }
+
+      if (result.length > MAX_OUTPUT) {
+        throw new Error("Edited video exceeds the 90MB output limit.");
+      }
+
+      return await sock.sendMessage(
+        from,
+        edit.gif
+          ? {
+              document: result,
+              mimetype: "image/gif",
+              fileName: "faceless-edited.gif",
+              caption: `🎬 Video converted to GIF`
+            }
+          : {
+              video: result,
+              mimetype: "video/mp4",
+              caption: `🎬 Edited: ${sub}\n\nPowered By Faceless Tech`
+            },
+        { quoted: m }
+      );
+
+    } catch (error) {
+      console.error("[FACELESS VIDEO EDITOR]", error);
+
+      return reply(
+        `❌ Video editing failed:\n${error.message}`
+      );
+
+    } finally {
+      if (directory) {
+        try {
+          fs.rmSync(directory, {
+            recursive: true,
+            force: true
+          });
+        } catch (error) {
+          console.error("[VIDEO CLEANUP]", error.message);
+        }
+      }
     }
   }
 };
