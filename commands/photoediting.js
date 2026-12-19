@@ -1,110 +1,541 @@
-// Commands/photoediting.js - 30 PHOTO EDITS - No API Key, No Install, Free
-const axios = require("axios");
-const { downloadMediaMessage } = require("@whiskeysockets/baileys");
 
-async function fetchBuffer(url, timeout = 30000) {
-  const r = await axios.get(url, { responseType: "arraybuffer", timeout, maxContentLength: Infinity, headers: { "User-Agent": "Mozilla/5.0" } });
-  return Buffer.from(r.data);
+// Commands/photoediting.js
+// FACELESS PHOTO EDITING
+// Real image processing through Catbox + wsrv.nl
+// Node.js 20+ | No API key | No additional packages
+
+const { downloadMediaMessage } = require("@whiskeysockets/baileys");
+const pino = require("pino");
+
+const logger = pino({ level: "silent" });
+
+const MAX_IMAGE_SIZE = 15 * 1024 * 1024;
+
+// ===============================
+// DOWNLOAD IMAGE
+// ===============================
+
+async function fetchBuffer(url, timeout = 60000) {
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(timeout),
+    headers: {
+      "User-Agent": "Mozilla/5.0"
+    }
+  });
+
+  if (!response.ok) {
+    throw new Error(`Image server returned HTTP ${response.status}`);
+  }
+
+  const contentType = response.headers.get("content-type") || "";
+
+  if (!contentType.startsWith("image/")) {
+    throw new Error("Image server did not return an image.");
+  }
+
+  const buffer = Buffer.from(await response.arrayBuffer());
+
+  if (!buffer.length || buffer.length > MAX_IMAGE_SIZE) {
+    throw new Error("Invalid or oversized edited image.");
+  }
+
+  return buffer;
 }
-async function uploadCatbox(buf) {
+
+// ===============================
+// UPLOAD TO CATBOX
+// ===============================
+
+async function uploadCatbox(buffer) {
+  if (!globalThis.FormData || !globalThis.Blob) {
+    throw new Error("Node.js 20 or newer is required.");
+  }
+
   const form = new FormData();
+
   form.append("reqtype", "fileupload");
-  form.append("fileToUpload", new Blob([buf]), "photo.jpg");
-  const r = await axios.post("https://catbox.moe/user/api.php", form, { timeout: 60000 });
-  if (!String(r.data).startsWith("https://")) throw new Error("Upload failed");
-  return String(r.data).trim();
+  form.append(
+    "fileToUpload",
+    new Blob([buffer], { type: "image/jpeg" }),
+    "photo.jpg"
+  );
+
+  const response = await fetch("https://catbox.moe/user/api.php", {
+    method: "POST",
+    body: form,
+    signal: AbortSignal.timeout(60000)
+  });
+
+  if (!response.ok) {
+    throw new Error(`Catbox upload failed: HTTP ${response.status}`);
+  }
+
+  const result = (await response.text()).trim();
+
+  if (!/^https:\/\/files\.catbox\.moe\/[a-zA-Z0-9]+\.[a-zA-Z0-9]+$/.test(result)) {
+    throw new Error("Catbox returned an invalid upload URL.");
+  }
+
+  return result;
 }
-async function getImage(m, from, ctx) {
+
+// ===============================
+// UNWRAP WHATSAPP MESSAGES
+// ===============================
+
+function unwrapMessage(message) {
+  if (!message) return null;
+
+  const wrappers = [
+    "ephemeralMessage",
+    "viewOnceMessage",
+    "viewOnceMessageV2",
+    "viewOnceMessageV2Extension",
+    "documentWithCaptionMessage"
+  ];
+
+  let current = message;
+
+  for (let i = 0; i < 8; i++) {
+    let changed = false;
+
+    for (const wrapper of wrappers) {
+      if (current?.[wrapper]?.message) {
+        current = current[wrapper].message;
+        changed = true;
+        break;
+      }
+    }
+
+    if (!changed) break;
+  }
+
+  return current;
+}
+
+// ===============================
+// GET IMAGE FROM MESSAGE
+// ===============================
+
+async function getImage(sock, m) {
+  const direct = unwrapMessage(m?.message);
+
   let target = null;
-  if (m.message?.imageMessage) target = m;
-  else if (ctx?.quotedMessage?.imageMessage) target = { key: { remoteJid: from, id: ctx.stanzaId, participant: ctx.participant, fromMe: false }, message: ctx.quotedMessage };
-  else if (ctx?.quotedMessage?.viewOnceMessage?.message?.imageMessage) target = { key: { remoteJid: from, id: ctx.stanzaId, participant: ctx.participant, fromMe: false }, message: { imageMessage: ctx.quotedMessage.viewOnceMessage.message.imageMessage } };
-  else if (ctx?.quotedMessage?.stickerMessage) target = { key: { remoteJid: from, id: ctx.stanzaId, participant: ctx.participant, fromMe: false }, message: ctx.quotedMessage };
-  if (!target) return null;
-  const buf = await downloadMediaMessage(target, "buffer", {}, { logger: { level: "silent" } });
-  return Buffer.from(buf);
+
+  if (
+    direct?.imageMessage ||
+    direct?.stickerMessage
+  ) {
+    target = {
+      key: m.key,
+      message: direct
+    };
+  } else {
+    const context =
+      direct?.extendedTextMessage?.contextInfo ||
+      direct?.imageMessage?.contextInfo ||
+      direct?.videoMessage?.contextInfo;
+
+    if (!context?.quotedMessage) {
+      return null;
+    }
+
+    const quoted = unwrapMessage(context.quotedMessage);
+
+    if (
+      !quoted?.imageMessage &&
+      !quoted?.stickerMessage
+    ) {
+      return null;
+    }
+
+    target = {
+      key: {
+        remoteJid: m.key.remoteJid,
+        id: context.stanzaId,
+        participant: context.participant,
+        fromMe: false
+      },
+      message: quoted
+    };
+  }
+
+  const buffer = await downloadMediaMessage(
+    target,
+    "buffer",
+    {},
+    {
+      logger,
+      reuploadRequest: sock.updateMediaMessage
+        ? sock.updateMediaMessage.bind(sock)
+        : undefined
+    }
+  );
+
+  const result = Buffer.from(buffer);
+
+  if (!result.length) {
+    throw new Error("Downloaded image is empty.");
+  }
+
+  if (result.length > MAX_IMAGE_SIZE) {
+    throw new Error("Image is too large. Maximum size is 15 MB.");
+  }
+
+  return result;
 }
-// wsrv.nl params - https://wsrv.nl/docs
+
+// ===============================
+// WSRV IMAGE URL
+// ===============================
+
 function wsrv(url, params) {
-  const q = new URLSearchParams({ url, ...params }).toString();
-  return `https://wsrv.nl/?${q}`;
+  const query = new URLSearchParams({
+    url,
+    ...Object.fromEntries(
+      Object.entries(params).map(([key, value]) => [
+        key,
+        String(value)
+      ])
+    )
+  });
+
+  return `https://wsrv.nl/?${query.toString()}`;
 }
+
+// ===============================
+// EDIT PRESETS
+// Uses documented wsrv parameters.
+// ===============================
+
+const EDITS = {
+
+  // ENHANCEMENT
+  enhance: {
+    w: 1024, sharp: 2, mod: 1.1,
+    con: 10, sat: 1.2, output: "jpg", q: 95
+  },
+
+  hd: {
+    w: 2048, sharp: 3,
+    con: 10, output: "jpg", q: 95
+  },
+
+  sharpen: {
+    sharp: 3, output: "jpg", q: 95
+  },
+
+  bright: {
+    mod: 1.4, output: "jpg", q: 90
+  },
+
+  dark: {
+    mod: 0.7, output: "jpg", q: 90
+  },
+
+  contrast: {
+    con: 40, output: "jpg", q: 90
+  },
+
+  // COLOR
+  grayscale: {
+    filt: "greyscale", output: "jpg", q: 90
+  },
+
+  blackwhite: {
+    filt: "greyscale", con: 60,
+    output: "jpg", q: 90
+  },
+
+  sepia: {
+    filt: "sepia", output: "jpg", q: 90
+  },
+
+  invert: {
+    filt: "negate", output: "jpg", q: 90
+  },
+
+  negative: {
+    filt: "negate", output: "jpg", q: 90
+  },
+
+  saturate: {
+    sat: 2, output: "jpg", q: 90
+  },
+
+  warm: {
+    tint: "ff8800", output: "jpg", q: 90
+  },
+
+  cool: {
+    tint: "0088ff", output: "jpg", q: 90
+  },
+
+  vintage: {
+    filt: "sepia", con: 10, mod: 0.95,
+    output: "jpg", q: 90
+  },
+
+  neon: {
+    sat: 2, con: 40, hue: 35,
+    output: "jpg", q: 90
+  },
+
+  // EFFECTS
+  blur: {
+    blur: 15, output: "jpg", q: 90
+  },
+
+  glow: {
+    blur: 2, mod: 1.2, sat: 1.5,
+    output: "jpg", q: 90
+  },
+
+  sketch: {
+    filt: "greyscale", con: 65, sharp: 3,
+    output: "jpg", q: 90
+  },
+
+  cartoon: {
+    sat: 1.8, con: 40, sharp: 2,
+    output: "jpg", q: 90
+  },
+
+  oilpaint: {
+    blur: 3, sat: 1.6, con: 20,
+    output: "jpg", q: 90
+  },
+
+  emboss: {
+    filt: "greyscale", con: 70, sharp: 3,
+    output: "jpg", q: 90
+  },
+
+  // SHAPE / STYLE
+  circle: {
+    w: 512, h: 512, fit: "cover",
+    mask: "circle", output: "png"
+  },
+
+  square: {
+    w: 512, h: 512, fit: "cover",
+    output: "jpg", q: 90
+  },
+
+  mirror: {
+    flop: 1, output: "jpg", q: 90
+  },
+
+  flip: {
+    flip: 1, output: "jpg", q: 90
+  },
+
+  rotate: {
+    ro: 90, output: "jpg", q: 90
+  },
+
+  resize: {
+    w: 512, we: 1, output: "jpg", q: 85
+  },
+
+  small: {
+    w: 512, we: 1, output: "jpg", q: 80
+  },
+
+  compress: {
+    q: 30, output: "jpg"
+  }
+};
+
+// These require processing operations not provided by
+// the selected free image service.
+const UNSUPPORTED = [
+  "pixelate",
+  "pixel",
+  "vignette",
+  "border"
+];
+
+// ===============================
+// COMMAND
+// ===============================
 
 module.exports = {
   name: "photoediting",
-  aliases: ["edit", "photoedit", "filter", "photolab", "enhance"],
-  desc: "30 photo edits - No API",
+
+  aliases: [
+    "edit",
+    "photoedit",
+    "filter",
+    "photolab",
+    "enhance"
+  ],
+
+  desc: "Photo editing using real image processing.",
   category: "Media",
   ownerOnly: false,
+
   execute: async (a, b, c) => {
     let sock, m, args, from, reply;
-    if (a && a.sock) { ({ sock, m, args = [], from, reply } = a); }
-    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; reply = ctx.reply || m?.reply; }
-    if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
 
-    const sub = (args[0] || "list").toLowerCase();
-    const ctx = m.message?.extendedTextMessage?.contextInfo || m.message?.imageMessage?.contextInfo || {};
+    // Support both command handler formats.
+    if (a?.sock) {
+      ({
+        sock,
+        m,
+        args = [],
+        from,
+        reply
+      } = a);
+    } else {
+      sock = a;
+      m = b;
 
-    const list = `🎨 *PHOTO EDITING - 30 - NO API*\nReply to image + command\n\n` +
-      `*ENHANCE*\n1. enhance 2. hd 3. sharpen 4. bright 5. dark 6. contrast\n` +
-      `*COLOR*\n7. grayscale / blackwhite 8. sepia 9. invert / negative 10. saturate 11. warm 12. cool 13. vintage 14. neon\n` +
-      `*EFFECTS*\n15. blur 16. pixelate / pixel 17. vignette 18. glow 19. sketch 20. cartoon 21. oilpaint 22. emboss\n` +
-      `*STYLE / FUN*\n23. circle 24. square 25. border 26. mirror 27. flip 28. rotate 29. resize / small 30. compress\n\n` +
-      `Ex: Reply image + \`.photoediting sepia\`\nEx: \`.photoediting enhance\``;
-    if (sub === "list" || sub === "help") return reply(list);
+      const options = c || {};
 
-    // Map sub -> wsrv params
-    const EDITS = {
-      enhance: { w: 1024, q: 95, output: "jpg", sharpen: 1, brightness: 110, contrast: 110, saturation: 120 },
-      hd: { w: 2048, q: 95, output: "jpg", sharpen: 2, brightness: 105, contrast: 115 },
-      sharpen: { sharpen: 3, q: 90, output: "jpg" },
-      bright: { brightness: 140, q: 90, output: "jpg" },
-      dark: { brightness: 70, q: 90, output: "jpg" },
-      contrast: { contrast: 140, q: 90, output: "jpg" },
-      grayscale: { saturation: 0, q: 90, output: "jpg" },
-      blackwhite: { saturation: 0, contrast: 130, q: 90, output: "jpg" },
-      sepia: { sepia: 1, q: 90, output: "jpg" },
-      invert: { invert: 1, q: 90, output: "jpg" },
-      negative: { invert: 1, q: 90, output: "jpg" },
-      saturate: { saturation: 180, q: 90, output: "jpg" },
-      warm: { tint: "ff8800", tint_strength: 30, q: 90, output: "jpg" },
-      cool: { tint: "0088ff", tint_strength: 30, q: 90, output: "jpg" },
-      vintage: { sepia: 1, contrast: 110, brightness: 95, q: 90, output: "jpg" },
-      neon: { saturation: 200, contrast: 140, brightness: 110, q: 90, output: "jpg" },
-      blur: { blur: 15, q: 90, output: "jpg" },
-      pixelate: { pixelate: 20, q: 90, output: "jpg" },
-      pixel: { pixelate: 20, q: 90, output: "jpg" },
-      vignette: { vignette: 50, q: 90, output: "jpg" },
-      glow: { blur: 2, brightness: 120, saturation: 150, q: 90, output: "jpg" },
-      sketch: { saturation: 0, contrast: 160, brightness: 110, sharpen: 2, q: 90, output: "jpg" },
-      cartoon: { saturation: 180, contrast: 140, sharpen: 2, q: 90, output: "jpg" },
-      oilpaint: { blur: 3, saturation: 160, contrast: 120, q: 90, output: "jpg" },
-      emboss: { sharpen: 3, contrast: 150, saturation: 0, q: 90, output: "jpg" },
-      circle: { w: 512, h: 512, fit: "cover", mask: "circle", q: 90, output: "png" },
-      square: { w: 512, h: 512, fit: "cover", q: 90, output: "jpg" },
-      border: { w: 800, q: 90, output: "jpg", border: "10,ffffff" },
-      mirror: { flip: "h", q: 90, output: "jpg" },
-      flip: { flip: "v", q: 90, output: "jpg" },
-      rotate: { rotate: 90, q: 90, output: "jpg" },
-      resize: { w: 512, q: 80, output: "jpg" },
-      small: { w: 512, q: 80, output: "jpg" },
-      compress: { q: 30, output: "jpg" },
-    };
+      args = options.args || [];
+      from = options.from || m?.key?.remoteJid;
+      reply = options.reply;
+    }
 
-    if (!EDITS[sub]) return reply(`❌ Unknown edit.\n${list}`);
+    if (!sock || !m || !from) {
+      throw new Error("Invalid command context.");
+    }
+
+    if (!reply) {
+      reply = async (text) =>
+        sock.sendMessage(
+          from,
+          { text },
+          { quoted: m }
+        );
+    }
+
+    const sub = String(args[0] || "list").toLowerCase();
+
+    // HELP
+    const list = `
+🎨 *FACELESS PHOTO EDITING*
+
+Reply to an image or send an image with the command.
+
+*ENHANCEMENT*
+1. enhance
+2. hd
+3. sharpen
+4. bright
+5. dark
+6. contrast
+
+*COLOR*
+7. grayscale
+8. blackwhite
+9. sepia
+10. invert
+11. negative
+12. saturate
+13. warm
+14. cool
+15. vintage
+16. neon
+
+*EFFECTS*
+17. blur
+18. glow
+19. sketch
+20. cartoon
+21. oilpaint
+22. emboss
+
+*STYLE*
+23. circle
+24. square
+25. mirror
+26. flip
+27. rotate
+28. resize
+29. small
+30. compress
+
+*NOT AVAILABLE*
+pixelate, vignette, border
+
+*USAGE*
+.photoediting sepia
+.photoediting enhance
+.photoediting circle
+
+Reply to an image with any command.
+
+© 2026 FACELESS TECH
+`;
+
+    if (sub === "list" || sub === "help") {
+      return reply(list);
+    }
+
+    if (UNSUPPORTED.includes(sub)) {
+      return reply(
+        `❌ "${sub}" is not supported by the current image processor.\n\n` +
+        "I won't return an unedited image and pretend the effect worked."
+      );
+    }
+
+    const preset = EDITS[sub];
+
+    if (!preset) {
+      return reply(
+        `❌ Unknown edit: ${sub}\n\n${list}`
+      );
+    }
+
     try {
-      const buf = await getImage(m, from, ctx);
-      if (!buf) return reply("❌ Reply to an image with .photoediting <edit>\nEx: Reply image + `.photoediting sepia`");
+      const image = await getImage(sock, m);
 
-      await reply(`⏳ Editing photo: ${sub}...`);
-      const uploaded = await uploadCatbox(buf);
-      const editedUrl = wsrv(uploaded, EDITS[sub]);
-      const outBuf = await fetchBuffer(editedUrl, 60000);
-      if (!outBuf || outBuf.length < 1000) throw new Error("Edit failed, try again");
-      return await sock.sendMessage(from, { image: outBuf, caption: `🎨 Edited: ${sub}` }, { quoted: m });
-    } catch (e) {
-      console.log("[PHOTOEDIT ERROR]", e.message);
-      return reply(`❌ Edit failed: ${e.message}\nTry smaller image or again.`);
+      if (!image) {
+        return reply(
+          "❌ Send an image or reply directly to an image.\n\n" +
+          "Example: .photoediting sepia"
+        );
+      }
+
+      await reply(`⏳ Processing image: ${sub}...`);
+
+      // Upload original image.
+      const uploadedUrl = await uploadCatbox(image);
+
+      // Process using actual image-processing service.
+      const editedUrl = wsrv(uploadedUrl, preset);
+
+      const output = await fetchBuffer(editedUrl);
+
+      // Send actual processed image.
+      await sock.sendMessage(
+        from,
+        {
+          image: output,
+          mimetype: preset.output === "png"
+            ? "image/png"
+            : "image/jpeg",
+          caption:
+            `🎨 *PHOTO EDITED SUCCESSFULLY*\n\n` +
+            `Effect: ${sub}\n` +
+            `Powered by FACELESS TECH`
+        },
+        { quoted: m }
+      );
+
+    } catch (error) {
+      console.error(
+        "[PHOTOEDIT ERROR]",
+        error.stack || error.message
+      );
+
+      return reply(
+        `❌ *PHOTO EDITING FAILED*\n\n` +
+        `${error.message || "Unknown error"}\n\n` +
+        `Please try again with a smaller image.`
+      );
     }
   }
 };
