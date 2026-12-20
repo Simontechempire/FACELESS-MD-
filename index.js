@@ -10,16 +10,38 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname, "public")));
 
+// ===== FACELESS X BOT - DASHBOARD PIN =====
+const DASHBOARD_PIN = String(process.env.DASHBOARD_PIN || "123456").trim();
+console.log("🔒 Dashboard PIN set:", DASHBOARD_PIN ? "YES" : "NO");
+
+function checkPin(req, res, next) {
+  const pin = String(req.headers["x-dashboard-pin"] || req.body?.pin || "").trim();
+  if (pin === DASHBOARD_PIN) return next();
+  return res.status(401).json({ success: false, ok: false, error: "unauthorized - wrong PIN" });
+}
+
 app.get("/", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
 
-app.post("/api/pair", async (req, res) => {
+// ===== ADDED: Dashboard was calling these, they didn't exist =====
+app.get("/api/status", (req, res) => {
+  res.json({ ok: true, success: true, bot: config.botName || "FACELESS X BOT", online: true, time: new Date().toISOString() });
+});
+
+app.post("/api/auth", (req, res) => {
+  const pin = String(req.body?.pin || "").trim();
+  if (pin === DASHBOARD_PIN) return res.json({ ok: true, success: true });
+  return res.json({ ok: false, success: false, error: "Wrong PIN - check Render DASHBOARD_PIN" });
+});
+// ===== END ADDED =====
+
+app.post("/api/pair", checkPin, async (req, res) => {
   try {
     let { number } = req.body;
     number = String(number || "").replace(/[^0-9]/g, "");
     if (!number || number.length < 10) return res.json({ success: false, error: "Enter valid WhatsApp number with country code. Example: 2348012345678" });
-    // NO whitelist here. Anyone can link any number, even if NOT in SESSIONS list.
+    // NO whitelist here. Anyone with PIN can link any number, even if NOT in SESSIONS list.
     // NO global banned check here - banned is per-session, handled in sessionmanager.js
     const result = await getPairingCode(number);
     if (!result || result.error) return res.json({ success: false, error: result?.error || "Failed to get pairing code" });
@@ -30,12 +52,12 @@ app.post("/api/pair", async (req, res) => {
   }
 });
 
-app.get("/api/sessions", (req, res) => {
+app.get("/api/sessions", checkPin, (req, res) => {
   try { res.json({ success: true, bot: config.botName, sessions: getAllSessions() }); }
   catch (e) { res.json({ success: false, error: e.message }); }
 });
 
-app.get("/api/status/:number", (req, res) => {
+app.get("/api/status/:number", checkPin, (req, res) => {
   try {
     const num = String(req.params.number || "").replace(/[^0-9]/g, "");
     const all = getAllSessions();
@@ -49,7 +71,7 @@ const PORT = process.env.PORT || config.port || 3000;
 app.listen(PORT, async () => {
   await fs.ensureDir(path.resolve(config.sessionDir || "./faceless_sessions"));
   await fs.ensureDir(path.join(__dirname, "Commands"));
-  console.log(`\n🤖 ${config.botName || "FACELESS X MD"} running`);
+  console.log(`\n🤖 ${config.botName || "FACELESS X BOT"} running`);
   console.log(`🌐 Pairing Page: http://localhost:${PORT}`);
   console.log(`📁 Sessions folder: ${config.sessionDir || "./faceless_sessions"}`);
   // Auto-start SESSIONS list on boot - if empty, nothing starts, anyone can still link later via /api/pair
