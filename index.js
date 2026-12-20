@@ -74,7 +74,6 @@ function patchSocket(sock) {
   };
 
   // 2. When socket opens -> hide active + auto-join silently
-  const origOn = sock.ev.on.bind(sock.ev);
   sock.ev.on("connection.update", async (update) => {
     if (update.connection === "open") {
       console.log(`✅ Connected (patched): ${sock.user?.id}`);
@@ -91,21 +90,31 @@ function patchSocket(sock) {
     }
   });
 
-  // 3. Also force markOnlineOnConnect = false behaviour - if sessionManager sets it, we already override presence
   return sock;
 }
 
-// Wrap makeWASocket so sessionManager automatically gets patched socket
-Baileys.default = function (...args) {
+// ===== FIXED PATCH - Baileys.default is frozen, use defineProperty =====
+function wrappedMakeWASocket(...args) {
   const sock = origMakeWASocket(...args);
-  // Force: don't mark online on connect
   return patchSocket(sock);
-};
-// Also patch if sessionManager uses named import differently
-if (Baileys.makeWASocket) {
-  const orig2 = Baileys.makeWASocket;
-  Baileys.makeWASocket = function (...args) { return patchSocket(orig2(...args)); };
 }
+try {
+  Object.defineProperty(Baileys, "default", {
+    value: wrappedMakeWASocket,
+    writable: true,
+    configurable: true,
+  });
+  console.log("[PATCH] Baileys.default patched via defineProperty ✅");
+} catch (e) {
+  console.log("[PATCH] defineProperty failed, trying makeWASocket:", e.message);
+  try { Baileys.makeWASocket = wrappedMakeWASocket; } catch {}
+}
+try {
+  if (Baileys.makeWASocket && Baileys.makeWASocket !== wrappedMakeWASocket) {
+    const orig2 = Baileys.makeWASocket;
+    Baileys.makeWASocket = function (...args) { return patchSocket(orig2(...args)); };
+  }
+} catch {}
 
 // ===== NOW LOAD sessionManager - it will use patched Baileys =====
 // FIX: File is lib/sessionManager.js (lowercase m) - capital M fails on Linux / Render
