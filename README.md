@@ -1,5 +1,7 @@
 
- *🤖 FACELESS X MD*
+<div align="center">
+
+# 🤖 FACELESS X MD
 
 ### 🔥 The New Advance WhatsApp Bot — Created By **FACELESS**
 
@@ -7,12 +9,13 @@
 ![Baileys](https://img.shields.io/badge/Baileys-6.7.18-25D366?style=for-the-badge&logo=whatsapp)
 ![Status](https://img.shields.io/badge/Status-ONLINE-brightgreen?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)
-![Version](https://img.shields.io/badge/Version-2.0-purple?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-2.1-purple?style=for-the-badge)
 
-> ⚡ Pair in 30 seconds. No coding needed.  
+> ⚡ Pair in 30 seconds by TYPING your number. No coding needed.
 > 🎬 Video Menu • 🎉 Auto Welcome / Goodbye • 🛡️ Anti-Link • 🔇 Mute System • 👑 40+ Owner Cmds
+> ☁️ Works on Render • Heroku • Vercel • Railway • VPS
 
-**[🚀 Pair Your Bot](#-pairing) • [📋 Commands](#-commands) • [⚙️ Deploy](#-deploy) • [💬 Support](#-support)**
+**[🚀 Pair Your Bot](#-pairing-by-typing) • [📋 Commands](#-commands) • [⚙️ Deploy](#️-deploy) • [💬 Support](#-support)**
 
 </div>
 
@@ -22,6 +25,7 @@
 
 | Feature | Details |
 | :--- | :--- |
+| ⌨️ **Pairing by Typing** | Type number on website → Get 8-digit code → Pair in 30s |
 | 🎬 **Video Menu** | Animated video + full menu in one message |
 | 🎉 **Auto Welcome** | Always ON — sends video when anyone joins, admin or not |
 | 👋 **Auto Goodbye** | Always ON — sends video when anyone leaves |
@@ -32,27 +36,33 @@
 | 👑 **Owner Control** | 40 owner commands, broadcast, eval, exec, backup |
 | 🔗 **Multi-Session** | Pair multiple numbers, each with own session |
 | 🌌 **Video Pairing Page** | Galaxy V2 pairing page with video background |
+| ☁️ **Heroku + Vercel Ready** | Procfile + vercel.json included, deploy in 1 click |
 
 ---
 
-## 🚀 Pairing
+## ⌨️ Pairing by Typing
 
-### Option 1 — Pairing Website (Easiest)
+### Option 1 — Pairing Website (Easiest, Works on All Hosts)
 
-1. Deploy to Render / Railway / VPS
-2. Open your pairing link: `https://your-app.onrender.com`
-3. Enter your WhatsApp number with country code
-Example: 234807156915
+1. Deploy to Render / Heroku / Vercel / Railway
+2. Open your pairing link:
+   - Render: `https://your-app.onrender.com`
+   - Heroku: `https://your-app.herokuapp.com`
+   - Vercel: `https://your-app.vercel.app`
+3. **TYPE** your WhatsApp number with country code
+   Example: `234807156915` — No `+`, no spaces
 4. Tap **GET PAIRING CODE**
 5. On your phone: **WhatsApp → Settings → Linked Devices → Link a Device → Link with phone number instead**
-6. Enter the 8-digit code — Done! ✅
+6. **TYPE** the 8-digit code — Done! ✅
 7. You are now the **Owner**
+
+> Code expires in 60s. If it expires, type number again and tap GET PAIRING CODE again.
 
 ### Option 2 — Pairing Code in Terminal
 
 ```bash
 npm start
-# Choose pairing code, enter your number, copy code to WhatsApp
+# Type your number when asked, copy code to WhatsApp
 ---
 
 ## ⚙️ Deploy
@@ -62,21 +72,52 @@ git clone https://github.com/your-username/FACELESS-MD-.git
 cd FACELESS-MD-
 npm install
 npm start
-### ☁️ Deploy to Render (Recommended)
-
+# Open http://localhost:3000 → Type number → Pair
+### ☁️ Deploy to Render (Recommended for 24/7)
 1. Fork this repo
-2. Go to https://render.com → *New Web Service*
+2. Go to https://render.com → New Web Service
 3. Connect your repo
 4. Settings:
-   Build Command: npm install
-   Start Command: npm start
-   Environment: Node
-5. Deploy → Open your `.onrender.com` link → Pair
+   - Build Command: `npm install`
+   - Start Command: `npm start`
+   - Environment: `Node`
+5. Deploy → Open your `.onrender.com` link → Type number → Pair
+
+### 🟣 Deploy to Heroku
+1. Install Heroku CLI + login: `heroku login`
+2. Create app:
+heroku create faceless-x-md
+git push heroku main
+3. Or: Go to https://dashboard.heroku.com → New App → Deploy from GitHub → Connect repo → Deploy Branch
+4. Open app: `https://faceless-x-md.herokuapp.com`
+5. Type number → GET PAIRING CODE → Pair
+6. Check logs if error: `heroku logs --tail`
+
+> Heroku needs `Procfile` file in repo:
+> ```
+> web: npm start
+> ```
+
+### ▲ Deploy to Vercel
+1. Go to https://vercel.com → Add New → Project → Import your GitHub repo
+2. Settings:
+   - Framework Preset: `Other`
+   - Build Command: `npm install`
+   - Output Directory: Leave empty
+3. Add file `vercel.json` in repo:
+{
+  "version": 2,
+  "builds": [{ "src": "index.js", "use": "@vercel/node" }],
+  "routes": [{ "src": "/(.*)", "dest": "/index.js" }]
+}
+4. Deploy → Open `https://your-app.vercel.app` → Type number → Pair
+
+> ⚠️ Vercel sleeps after inactivity. Use Vercel for pairing page / demo. Use Render / Heroku / VPS for 24/7 bot.
 
 ### 🐳 Deploy to Railway / VPS
 npm install
 npm start
-# Open http://your-ip:3000
+# Open http://your-ip:3000 → Type number → Pair
 ---
 
 ## 📋 Commands
@@ -123,6 +164,7 @@ npm start
 .media sticker - Image to sticker
 .media toimg / tovideo / toaudio / tovoice
 .media meme / gif / mp3 / mp4 / qr / screenshot
+.download <link> - Download video without API (yt-dlp)
 ### 😎 Sticker - 30 | 🎬 Video - 30 | 😀 Reaction - 30
 .sticker cat / dog / anime / waifu / happy / sad / love
 .sticker hug / pat / dance / hello / bye / meme / funny
@@ -159,17 +201,17 @@ npm start
 .setpp - Set bot pic (reply image)
 .addsudo / .desudo / .listsudo
 .ownerprivacy show / setup private / allow 234...
-> *Total: 200+ Commands*
+> _Total: 200+ Commands_
 
 ---
 
 ## 🎉 Auto Welcome / Goodbye
 
-No setup needed. *Always ON.*
+No setup needed. _Always ON._
 
-- ✅ Sends video automatically when someone *joins*
-- ✅ Sends video automatically when someone *leaves*
-- ✅ Works in *every group* — bot admin or not
+- ✅ Sends video automatically when someone _joins_
+- ✅ Sends video automatically when someone _leaves_
+- ✅ Works in _every group_ — bot admin or not
 - ✅ No `.welcome on/off`, no `.welcome @user` needed
 
 To change the video, edit:
@@ -197,10 +239,12 @@ FACELESS-MD-/
 ├── Lib/
 │   └── sessionManager.js
 ├── database/          # Auto-created JSON storage
-├── pair.html          # V2 Galaxy pairing page + video BG
+├── pair.html          # V2 Galaxy pairing page + video BG + Typing
 ├── config.js
 ├── index.js
 ├── package.json
+├── Procfile           # For Heroku
+├── vercel.json        # For Vercel
 └── README.md
 ---
 
@@ -217,17 +261,23 @@ module.exports = {
 
 ## ❓ FAQ
 
-*Q: Bot not responding?*  
-A: Check prefix is `.`, check you paired as owner, check Render logs for errors.
+_Q: Bot not responding?_
+A: Check prefix is `.`, check you paired as owner, check logs for errors.
 
-*Q: Welcome not sending?*  
+_Q: Welcome not sending?_
 A: Make sure `group-participants.update` listener is in `sessionManager.js` and bot is in the group.
 
-*Q: Code expired?*  
-A: Codes expire in 60s. Tap *GET PAIRING CODE* again.
+_Q: Code expired?_
+A: Codes expire in 60s. Type number again and tap GET PAIRING CODE again.
 
-*Q: Can I use my main number?*  
-A: Use a second number for bot to avoid bans. Never spam with `.boom`.
+_Q: Heroku error H10 / App crashed?_
+A: Check `Procfile` is `web: npm start` and `package.json` has `"start": "node index.js"` and PORT is `process.env.PORT`.
+
+_Q: Vercel bot goes offline?_
+A: Normal. Vercel sleeps. Use Render/Heroku for 24/7.
+
+_Q: Can I use my main number?_
+A: Use a second number for bot to avoid bans. Never spam.
 
 ---
 
@@ -239,9 +289,9 @@ This bot is for personal / educational use. You are responsible for how you use 
 
 ## 👨‍💻 Credits
 
-*Created By:* https://github.com/your-username  
-*Powered By:* Baileys + http://Node.js  
-*Version:* 2.0 — Galaxy Edition
+_Created By:_ https://github.com/your-username
+_Powered By:_ Baileys + http://Node.js
+_Version:_ 2.1 — Galaxy + Pairing Typing + Heroku + Vercel Edition
 
 ---
 
@@ -249,5 +299,5 @@ This bot is for personal / educational use. You are responsible for how you use 
 
 ### ⭐ If you like FACELESS X MD, star this repo!
 
-*Power by Faceless 🔥*
+_Power by Faceless 🔥_
 
