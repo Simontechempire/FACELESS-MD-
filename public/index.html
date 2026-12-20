@@ -3,19 +3,17 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>KRONOS X MD — Pair</title>
+<title>FACELESS X BOT — Pair</title>
 <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
 <style>
-*{box-sizing:border-box;margin:0;padding:0;font-family:'Nunito',sans-serif;-webkit-tap-highlight-color:transparent}
-:root{--bg:#F2F2F2;--card:#FFFFFF;--ink:#111;--muted:#666;--line:#E5E5E5;--radius:24px;--shadow:0 12px 32px rgba(0,0,0,.10)}
+*{box-sizing:border-box;margin:0;padding:0;font-family:'Nunito',sans-serif}
+:root{--card:#fff;--ink:#111;--muted:#666;--line:#E5E5E5;--radius:24px;--shadow:0 12px 32px rgba(0,0,0,.10)}
 body{min-height:100vh;background:#000;color:var(--ink);display:flex;justify-content:center;padding:20px 14px 32px;overflow-x:hidden}
-/* VIDEO BACKGROUND - CLEAR, NO BLUR */
 #bgVideo{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;filter:grayscale(1) contrast(1.05) brightness(.75)}
 #bgOverlay{position:fixed;inset:0;background:rgba(255,255,255,.82);z-index:1}
 .wrap{position:relative;z-index:2;width:100%;max-width:460px}
-/* LOADER 1 TO 10 - VERY CLEAR */
 #loader{position:fixed;inset:0;background:#fff;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px}
-#loaderNum{font-size:90px;font-weight:900;letter-spacing:-4px;line-height:1;color:#111}
+#loaderNum{font-size:90px;font-weight:900;line-height:1}
 #loaderBar{width:220px;height:10px;background:#eee;border-radius:100px;overflow:hidden}
 #loaderFill{height:100%;width:10%;background:#111;border-radius:100px;transition:width .3s}
 #loaderText{font-size:14px;font-weight:800;color:#555}
@@ -30,251 +28,122 @@ body{min-height:100vh;background:#000;color:var(--ink);display:flex;justify-cont
 .pill.live i{background:#111}
 .soundBtn{background:#fff;border:1px solid var(--line);padding:8px 12px;border-radius:100px;font-size:12px;font-weight:900;cursor:pointer}
 .card{background:var(--card);border-radius:var(--radius);padding:24px 20px;box-shadow:var(--shadow);border:1px solid var(--line)}
-.card h1{font-size:28px;line-height:1.1;letter-spacing:-.5px}
-.card h1 span{color:#111;text-decoration:underline}
+.card h1{font-size:28px;line-height:1.1}
 .card p{color:var(--muted);font-size:14px;line-height:1.6;margin:10px 0 18px;font-weight:700}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px}
-.chip{padding:8px 12px;border-radius:100px;font-size:12px;font-weight:800;background:#F2F2F2;color:#111;border:1px solid var(--line)}
-.field label{display:block;font-size:13px;font-weight:900;letter-spacing:.3px;margin:0 0 8px 4px}
+.chip{padding:8px 12px;border-radius:100px;font-size:12px;font-weight:800;background:#F2F2F2;border:1px solid var(--line)}
+.field label{display:block;font-size:13px;font-weight:900;margin:0 0 8px 4px}
 .field .row{display:flex;gap:10px}
 .cc{background:#F2F2F2;border:2px solid #111;border-radius:18px;padding:0 14px;display:flex;align-items:center;font-weight:900;font-size:16px}
-input{flex:1;width:100%;padding:16px 14px;border-radius:18px;border:2px solid var(--line);background:#fff;color:var(--ink);font-size:17px;outline:none;font-weight:800}
+input{flex:1;width:100%;padding:16px 14px;border-radius:18px;border:2px solid var(--line);background:#fff;color:#111;font-size:17px;outline:none;font-weight:800}
 input:focus{border-color:#111}
-.help{font-size:12px;color:var(--muted);margin:8px 0 0 4px;font-weight:700;line-height:1.5}
+.help{font-size:12px;color:var(--muted);margin:8px 0 0 4px;font-weight:700}
 .btn{width:100%;margin-top:18px;padding:17px;border:none;border-radius:18px;cursor:pointer;background:#111;color:#fff;font-weight:900;font-size:16px}
-.btn:active{transform:scale(.98)} .btn:disabled{opacity:.6}
+.btn:disabled{opacity:.6}
 .btn.soft{background:#F2F2F2;color:#111;border:1px solid var(--line)}
-#msg{margin-top:12px;min-height:20px;font-size:14px;font-weight:800;line-height:1.5}
+#msg{margin-top:12px;min-height:20px;font-size:14px;font-weight:800}
 #msg .ok{color:#111} #msg .err{color:#D92D20} #msg .info{color:var(--muted)}
 .codeBox{display:none;margin-top:16px;background:#F2F2F2;border:2px dashed #111;border-radius:22px;padding:18px 14px;text-align:center}
-.codeBox small{font-size:11px;letter-spacing:1.4px;color:#111;font-weight:900}
-.codeBox b{display:block;font-size:38px;letter-spacing:10px;color:#111;margin:10px 0 4px;font-weight:900}
-.codeBox .exp{font-size:13px;color:#555;font-weight:800}
+.codeBox small{font-size:11px;letter-spacing:1.4px;font-weight:900}
+.codeBox b{display:block;font-size:38px;letter-spacing:10px;margin:10px 0 4px}
 .codeBtns{display:flex;gap:8px;margin-top:12px}
-.codeBtns button{flex:1;padding:12px;border-radius:14px;border:1px solid #111;font-weight:900;font-size:14px;cursor:pointer;background:#fff}
+.codeBtns button{flex:1;padding:12px;border-radius:14px;border:1px solid #111;font-weight:900;cursor:pointer;background:#fff}
 .codeBtns .wa{background:#111;color:#fff}
-.success{display:none;margin-top:14px;background:#F2F2F2;border:2px solid #111;border-radius:18px;padding:14px;font-size:14px;font-weight:800;line-height:1.5}
+.success{display:none;margin-top:14px;background:#F2F2F2;border:2px solid #111;border-radius:18px;padding:14px;font-size:14px;font-weight:800}
 .steps{margin-top:18px;background:#fff;border:1px solid var(--line);border-radius:22px;padding:16px}
-.steps h3{font-size:14px;margin-bottom:10px}
-.step{display:flex;gap:10px;font-size:13px;color:var(--muted);line-height:1.5;margin-bottom:10px;font-weight:700}
-.step:last-child{margin-bottom:0}
+.step{display:flex;gap:10px;font-size:13px;color:var(--muted);margin-bottom:10px;font-weight:700}
 .num{width:24px;height:24px;min-width:24px;border-radius:50%;background:#111;color:#fff;font-weight:900;font-size:12px;display:flex;align-items:center;justify-content:center}
 .step b{color:#111}
 .statusBar{display:flex;gap:8px;margin-top:16px}
 .sBox{flex:1;background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px 8px;text-align:center}
 .sBox b{display:block;font-size:15px} .sBox small{color:var(--muted);font-size:11px;font-weight:800}
-.footer{margin-top:16px;text-align:center;font-size:11px;color:#666;font-weight:700;line-height:1.6}
-/* 100 FEATURES */
-.featCard{background:#fff;border:1px solid var(--line);border-radius:24px;padding:20px;box-shadow:var(--shadow);margin-top:16px}
-.featCard h3{font-size:16px;font-weight:900;margin-bottom:4px}
-.featCard p{font-size:12px;color:#666;font-weight:700;margin-bottom:12px}
-.featGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;max-height:420px;overflow-y:auto;padding-right:4px}
+.featCard{background:#fff;border:1px solid var(--line);border-radius:24px;padding:20px;margin-top:16px}
+.featGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;max-height:420px;overflow-y:auto}
 .feat{border:1px solid var(--line);border-radius:14px;padding:10px 8px;font-size:11px;font-weight:800;text-align:center;background:#FAFAFA}
-.feat b{display:block;font-size:13px}
-.feat small{color:#777;font-weight:700}
-.featSearch{width:100%;margin-bottom:10px}
-/* UNSEEN / PRIVATE FEATURES */
+.feat b{display:block;font-size:13px} .feat small{color:#777}
 .unseen{background:#111;color:#fff;border-radius:24px;padding:20px;margin-top:16px}
-.unseen h3{font-size:16px;font-weight:900}
-.unseen p{font-size:12px;color:#ccc;font-weight:700;margin:6px 0 12px;line-height:1.5}
+.unseen p{font-size:12px;color:#ccc;font-weight:700;margin:6px 0 12px}
 .unseen ul{list-style:none;display:flex;flex-direction:column;gap:8px;font-size:13px;font-weight:700}
 .unseen li{background:#222;border:1px solid #333;border-radius:14px;padding:10px 12px}
-/* PIN */
 #lock{position:fixed;inset:0;background:#fff;z-index:101;display:none;align-items:center;justify-content:center;padding:20px}
 .lock-box{width:100%;max-width:340px;text-align:center}
-.lock-box h2{font-size:22px;font-weight:900;margin:10px 0 6px}
-.lock-box p{font-size:13px;color:#666;font-weight:700;margin-bottom:16px}
 .progress{height:6px;background:#eee;border-radius:100px;overflow:hidden;margin-top:12px;display:none}
-.progress i{display:block;height:100%;width:40%;background:#111;border-radius:100px;animation:slide 1s infinite}
+.progress i{display:block;height:100%;width:40%;background:#111;animation:slide 1s infinite}
 @keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
+.footer{margin-top:16px;text-align:center;font-size:11px;color:#666;font-weight:700}
 </style>
 </head>
 <body>
-
-<!-- VIDEO + SONG BACKGROUND -->
 <video id="bgVideo" autoplay muted loop playsinline preload="auto" src="https://files.catbox.moe/2trg1n.mp4"></video>
 <div id="bgOverlay"></div>
 
-<!-- LOADER 1 TO 10 - CLEAR -->
 <div id="loader">
   <div style="font-size:44px">🤖</div>
   <div id="loaderNum">1</div>
   <div id="loaderBar"><div id="loaderFill"></div></div>
-  <div id="loaderText">Loading KRONOS X MD...</div>
+  <div id="loaderText">Loading FACELESS X BOT...</div>
   <div id="loaderStep">Step 1 / 10 — Starting</div>
   <button class="btn soft" style="max-width:220px" onclick="enableSound()">🔊 Tap for Sound</button>
 </div>
 
-<!-- PIN LOCK -->
-<div id="lock">
-  <div class="lock-box">
-    <div style="font-size:42px">🔒</div>
-    <h2>KRONOS X MD</h2>
-    <p>Private Dashboard • Owner PIN Only</p>
-    <input type="password" id="pinInput" placeholder="Enter PIN" inputmode="numeric" style="text-align:center">
-    <button class="btn" onclick="unlock()">Unlock</button>
-    <div id="lockMsg" style="margin-top:12px;font-size:13px;font-weight:800;color:#D92D20"></div>
-  </div>
-</div>
+<div id="lock"><div class="lock-box"><div style="font-size:42px">🔒</div><h2>FACELESS X BOT</h2><p>Private Dashboard • Owner PIN Only</p><input type="password" id="pinInput" placeholder="Enter PIN" inputmode="numeric" style="text-align:center"><button class="btn" onclick="unlock()">Unlock</button><div id="lockMsg" style="margin-top:12px;font-size:13px;font-weight:800;color:#D92D20"></div></div></div>
 
 <div class="wrap">
   <div class="top">
-    <div class="brand"><div class="logo">K</div><div><b>KRONOS X MD</b><small>Pair your WhatsApp bot</small></div></div>
+    <div class="brand"><div class="logo">F</div><div><b>FACELESS X BOT</b><small>Pair your WhatsApp bot</small></div></div>
     <div style="display:flex;gap:8px;align-items:center">
-      <button class="soundBtn" id="soundBtn" onclick="enableSound()">🔇 Sound OFF</button>
+      <button class="soundBtn" id="soundBtn" onclick="toggleSound()">🔇 Sound OFF</button>
       <div class="pill" id="serverPill"><i></i><span id="serverText">Checking…</span></div>
     </div>
   </div>
-
   <div class="card">
-    <h1>Link your<br>WhatsApp <span>softly.</span></h1>
-    <p>No coding. Enter your number, get a code, paste it in WhatsApp. Your bot goes online.</p>
+    <h1>Link your<br>WhatsApp softly.</h1>
+    <p>No coding. Enter your number, get a code, paste it in WhatsApp.</p>
     <div class="chips"><span class="chip">30 seconds</span><span class="chip">Private session</span><span class="chip">Multi session</span><span class="chip">100 Features</span></div>
-
-    <div class="field">
-      <label for="number">WHATSAPP NUMBER</label>
-      <div class="row"><div class="cc">+</div><input id="number" type="tel" inputmode="numeric" autocomplete="tel" placeholder="2349035962699"></div>
-      <div class="help">Type full number with country code. No +, no spaces. Example: 234 + your number.</div>
-    </div>
-
+    <div class="field"><label>WHATSAPP NUMBER</label><div class="row"><div class="cc">+</div><input id="number" type="tel" inputmode="numeric" placeholder="2349035962699"></div><div class="help">Full number with country code. No +, no spaces. Example: 2349035962699</div></div>
     <button class="btn" id="btn" onclick="getCode()">Get pairing code</button>
-    <div class="progress" id="progress"><i></i></div>
-    <div id="msg"></div>
-
-    <div class="codeBox" id="codeBox">
-      <small>YOUR PAIRING CODE</small>
-      <b id="codeText"></b>
-      <div class="exp">Expires in <span id="timer">60</span> seconds</div>
-      <div class="codeBtns"><button onclick="copyCode()">Copy code</button><button class="wa" onclick="openWhatsApp()">Open WhatsApp</button></div>
-    </div>
-    <div class="success" id="successBox">Connected. Your bot is online.<br><span style="font-size:12px;font-weight:700">Go to WhatsApp — you are now the owner.</span></div>
-
-    <div class="statusBar">
-      <div class="sBox"><b id="stepLabel">Step 1 of 4</b><small>Number</small></div>
-      <div class="sBox"><b id="clock">--:--</b><small>Your time</small></div>
-      <div class="sBox"><b id="featCount">100</b><small>Features</small></div>
-    </div>
+    <div class="progress" id="progress"><i></i></div><div id="msg"></div>
+    <div class="codeBox" id="codeBox"><small>YOUR PAIRING CODE</small><b id="codeText"></b><div>Expires in <span id="timer">60</span> seconds</div><div class="codeBtns"><button onclick="copyCode()">Copy code</button><button class="wa" onclick="openWhatsApp()">Open WhatsApp</button></div></div>
+    <div class="success" id="successBox">Connected. Your bot is online.</div>
+    <div class="statusBar"><div class="sBox"><b id="stepLabel">Step 1 of 4</b><small>Number</small></div><div class="sBox"><b id="clock">--:--</b><small>Your time</small></div><div class="sBox"><b>100</b><small>Features</small></div></div>
   </div>
-
-  <div class="steps">
-    <h3>How to link</h3>
-    <div class="step"><div class="num">1</div><div>Open <b>WhatsApp</b> on your phone</div></div>
-    <div class="step"><div class="num">2</div><div>Go to <b>Settings → Linked Devices → Link a Device</b></div></div>
-    <div class="step"><div class="num">3</div><div>Tap <b>Link with phone number instead</b></div></div>
-    <div class="step"><div class="num">4</div><div>Enter the <b>8-digit code</b> above</div></div>
-  </div>
-
-  <!-- UNSEEN FEATURES - NO ONE ELSE HAS -->
-  <div class="unseen">
-    <h3>👻 Unseen Features — Only KRONOS</h3>
-    <p>Private tools you won't see in other bots. Owner-only, no one can trigger them.</p>
-    <ul>
-      <li>🫥 <b>Ghost Mode</b> — Bot reads chats without blue ticks</li>
-      <li>🔕 <b>Silent Guard</b> — Auto-delete bot logs every 10 min</li>
-      <li>🧊 <b>Freeze Chat</b> — Bot pauses in 1 group only, others keep working</li>
-      <li>🎭 <b>Clone Voice Reply</b> — Reply in your style with AI</li>
-      <li>🛡️ <b>Anti-Screenshot Alert</b> — Warns owner if session is copied</li>
-      <li>⚡ <b>Instant Re-Pair</b> — If WhatsApp logs out, 1-tap re-pair, no restart</li>
-      <li>🌑 <b>Night Shield</b> — Bot auto-sleeps 12am-5am, wakes by itself</li>
-      <li>📸 <b>View-Once Saver</b> — Owner only, saves view-once to owner DM</li>
-    </ul>
-  </div>
-
-  <!-- 100 FEATURES -->
-  <div class="featCard">
-    <h3>✨ 100 Features Inside KRONOS X MD</h3>
-    <p>Search any feature • All working in WhatsApp with <b>.</b> prefix</p>
-    <input class="featSearch" id="featSearch" placeholder="Search feature... e.g. download, ai, group" oninput="filterFeat()">
-    <div class="featGrid" id="featGrid"></div>
-  </div>
-
-  <div class="footer">KRONOS X MD • Colourless Edition • Private Use Only<br>Your session is private to this device.</div>
+  <div class="steps"><h3>How to link</h3><div class="step"><div class="num">1</div><div>Open <b>WhatsApp</b></div></div><div class="step"><div class="num">2</div><div><b>Settings → Linked Devices</b></div></div><div class="step"><div class="num">3</div><div>Tap <b>Link with phone number instead</b></div></div><div class="step"><div class="num">4</div><div>Enter <b>8-digit code</b></div></div></div>
+  <div class="unseen"><h3>👻 Unseen Features — Only FACELESS X BOT</h3><p>Owner-only private tools.</p><ul><li>🫥 <b>Ghost Mode</b> — Read without blue ticks</li><li>🔕 <b>Silent Guard</b> — Auto-clear logs</li><li>🧊 <b>Freeze Chat</b> — Pause in 1 group only</li><li>🎭 <b>AI Reply Style</b> — Reply in your style</li><li>🛡️ <b>Session Guard</b> — Alert if session copied</li><li>⚡ <b>Instant Re-Pair</b> — 1-tap re-pair</li><li>🌑 <b>Night Shield</b> — Auto-sleep 12am-5am</li><li>📸 <b>View-Once Saver</b> — Owner DM only</li></ul></div>
+  <div class="featCard"><h3>✨ 100 Features</h3><p>Search any feature • Prefix <b>.</b></p><input id="featSearch" placeholder="Search feature..." oninput="filterFeat()" style="margin-bottom:10px"><div class="featGrid" id="featGrid"></div></div>
+  <div class="footer">FACELESS X BOT • Colourless Edition • Private Use Only</div>
 </div>
-
 <script>
-const FEATURES = [
-["AI Chat",".ai"],["AI Image",".imagine"],["AI Voice",".voice"],["Auto Reply",".autoreply"],["Menu",".menu"],["Ping",".ping"],["Alive",".alive"],["Owner",".owner"],["Support",".support"],["Uptime",".uptime"],
-["YT Download",".ytmp3"],["YT Video",".ytmp4"],["TikTok DL",".tiktok"],["IG Reels",".ig"],["FB Video",".fb"],["X / Twitter",".xdl"],["Spotify DL",".spotify"],["Pinterest",".pinterest"],["MediaFire",".mediafire"],["Google Drive",".gdrive"],
-["Sticker",".sticker"],["Sticker Meme",".smeme"],["Take Sticker",".take"],["To Image",".toimg"],["To Video",".tovid"],["To Audio",".toaudio"],["Remove BG",".removebg"],["Enhance Photo",".enhance"],["Cartoon",".cartoon"],["Anime",".anime"],
-["Group Kick",".kick"],["Group Add",".add"],["Promote",".promote"],["Demote",".demote"],["Mute Group",".mute"],["Unmute",".unmute"],["Tag All",".tagall"],["Hide Tag",".hidetag"],["Group Info",".ginfo"],["Group Link",".grouplink"],
-["Anti Link",".antilink"],["Anti Badword",".antibad"],["Anti Spam",".antispam"],["Anti Delete",".antidelete"],["Welcome",".welcome"],["Goodbye",".goodbye"],["Set Welcome",".setwelcome"],["Poll",".poll"],["Vote",".vote"],["Group Lock",".lock"],
-["Play Song",".play"],["Lyrics",".lyrics"],["Shazam",".shazam"],["Quote",".quote"],["Joke",".joke"],["Meme",".meme"],["Truth / Dare",".truth"],["Game Quiz",".quiz"],["RPS Game",".rps"],["Slot Game",".slot"],
-["Prayer Time",".prayer"],["Quran",".quran"],["Bible",".bible"],["Weather",".weather"],["News",".news"],["Crypto",".crypto"],["Currency",".currency"],["Translate",".translate"],["Dictionary",".dictionary"],["Wikipedia",".wiki"],
-["Screenshot Web",".ss"],["QR Make",".qr"],["QR Read",".qrread"],["Short Link",".short"],["IP Info",".ip"],["Phone Info",".phone"],["Github Search",".github"],["Play Store",".playstore"],["App Info",".app"],["Fake Chat",".fakechat"],
-["Broadcast",".broadcast"],["Ban User",".ban"],["Unban",".unban"],["Block",".block"],["Unblock",".unblock"],["Eval Owner",".eval"],["Restart",".restart"],["Backup",".backup"],["Session Check",".session"],["Set Prefix",".setprefix"],
-["Status Saver",".status"],["Status React",".statusreact"],["Auto View Status",".autoview"],["Auto Bio",".autobio"],["Profile Pic",".pp"],["Save Contact",".save"],["VCard",".vcard"],["Call Reject",".anticall"],["Anti Call Msg",".callmsg"],["Owner Mode",".mode"]
-];
-const grid = document.getElementById('featGrid');
-function renderFeat(list){
-  grid.innerHTML = list.map((f,i)=>'<div class="feat"><b>'+(i+1)+'. '+f[0]+'</b><small>'+f[1]+'</small></div>').join('');
-}
+const FEATURES=[["AI Chat",".ai"],["AI Image",".imagine"],["AI Voice",".voice"],["Auto Reply",".autoreply"],["Menu",".menu"],["Ping",".ping"],["Alive",".alive"],["Owner",".owner"],["Support",".support"],["Uptime",".uptime"],["YT Download",".ytmp3"],["YT Video",".ytmp4"],["TikTok DL",".tiktok"],["IG Reels",".ig"],["FB Video",".fb"],["X / Twitter",".xdl"],["Spotify DL",".spotify"],["Pinterest",".pinterest"],["MediaFire",".mediafire"],["Google Drive",".gdrive"],["Sticker",".sticker"],["Sticker Meme",".smeme"],["Take Sticker",".take"],["To Image",".toimg"],["To Video",".tovid"],["To Audio",".toaudio"],["Remove BG",".removebg"],["Enhance Photo",".enhance"],["Cartoon",".cartoon"],["Anime",".anime"],["Group Kick",".kick"],["Group Add",".add"],["Promote",".promote"],["Demote",".demote"],["Mute Group",".mute"],["Unmute",".unmute"],["Tag All",".tagall"],["Hide Tag",".hidetag"],["Group Info",".ginfo"],["Group Link",".grouplink"],["Anti Link",".antilink"],["Anti Badword",".antibad"],["Anti Spam",".antispam"],["Anti Delete",".antidelete"],["Welcome",".welcome"],["Goodbye",".goodbye"],["Set Welcome",".setwelcome"],["Poll",".poll"],["Vote",".vote"],["Group Lock",".lock"],["Play Song",".play"],["Lyrics",".lyrics"],["Shazam",".shazam"],["Quote",".quote"],["Joke",".joke"],["Meme",".meme"],["Truth / Dare",".truth"],["Game Quiz",".quiz"],["RPS Game",".rps"],["Slot Game",".slot"],["Prayer Time",".prayer"],["Quran",".quran"],["Bible",".bible"],["Weather",".weather"],["News",".news"],["Crypto",".crypto"],["Currency",".currency"],["Translate",".translate"],["Dictionary",".dictionary"],["Wikipedia",".wiki"],["Screenshot Web",".ss"],["QR Make",".qr"],["QR Read",".qrread"],["Short Link",".short"],["IP Info",".ip"],["Phone Info",".phone"],["Github Search",".github"],["Play Store",".playstore"],["App Info",".app"],["Fake Chat",".fakechat"],["Broadcast",".broadcast"],["Ban User",".ban"],["Unban",".unban"],["Block",".block"],["Unblock",".unblock"],["Eval Owner",".eval"],["Restart",".restart"],["Backup",".backup"],["Session Check",".session"],["Set Prefix",".setprefix"],["Status Saver",".status"],["Status React",".statusreact"],["Auto View Status",".autoview"],["Auto Bio",".autobio"],["Profile Pic",".pp"],["Save Contact",".save"],["VCard",".vcard"],["Call Reject",".anticall"],["Anti Call Msg",".callmsg"],["Owner Mode",".mode"]];
+const grid=document.getElementById('featGrid');
+function renderFeat(list){ grid.innerHTML=list.map((f,i)=>'<div class="feat"><b>'+(i+1)+'. '+f[0]+'</b><small>'+f[1]+'</small></div>').join(''); }
 renderFeat(FEATURES);
-function filterFeat(){
-  const q = document.getElementById('featSearch').value.toLowerCase();
-  renderFeat(FEATURES.filter(f=> (f[0]+f[1]).toLowerCase().includes(q)));
-}
-// LOADER 1 TO 10 - CLEAR, NO BLUR
-const steps = ["Starting","Loading Video","Loading Sound","Checking Server","Loading Features","Loading Security","Loading Pair System","Loading Dashboard","Final Check","Ready"];
-let n = 1;
-const loaderInt = setInterval(()=>{
-  document.getElementById('loaderNum').innerText = n;
-  document.getElementById('loaderFill').style.width = (n*10)+'%';
-  document.getElementById('loaderStep').innerText = 'Step '+n+' / 10 — '+steps[n-1];
-  if(n >= 10){
-    clearInterval(loaderInt);
-    setTimeout(()=>{ document.getElementById('loader').style.display='none'; checkLock(); }, 400);
-  }
-  n++;
-}, 350);
-// SOUND - browsers block auto sound, must tap once
-let soundOn = false;
-function enableSound(){
-  const v = document.getElementById('bgVideo');
-  v.muted = false; v.volume = 0.6; v.play().catch(()=>{});
-  soundOn = true;
-  document.getElementById('soundBtn').innerText = '🔊 Sound ON';
-}
+function filterFeat(){ const q=document.getElementById('featSearch').value.toLowerCase(); renderFeat(FEATURES.filter(f=>(f[0]+f[1]).toLowerCase().includes(q))); }
+const steps=["Starting","Loading Video","Loading Sound","Checking Server","Loading Features","Loading Security","Loading Pair System","Loading Dashboard","Final Check","Ready"];
+let n=1; const loaderInt=setInterval(()=>{ document.getElementById('loaderNum').innerText=n; document.getElementById('loaderFill').style.width=(n*10)+'%'; document.getElementById('loaderStep').innerText='Step '+n+' / 10 — '+steps[n-1]; if(n>=10){ clearInterval(loaderInt); setTimeout(()=>{ document.getElementById('loader').style.display='none'; checkLock(); },400); } n++; },350);
+let soundOn=false;
+function enableSound(){ const v=document.getElementById('bgVideo'); v.muted=false; v.volume=0.6; v.play().catch(()=>{}); soundOn=true; document.getElementById('soundBtn').innerText='🔊 Sound ON'; }
 function toggleSound(){ if(soundOn){ document.getElementById('bgVideo').muted=true; soundOn=false; document.getElementById('soundBtn').innerText='🔇 Sound OFF'; } else enableSound(); }
-document.getElementById('soundBtn').onclick = toggleSound;
-// PIN
-let PIN = sessionStorage.getItem('kronos_pin') || '';
+let PIN=sessionStorage.getItem('faceless_pin')||'';
 function checkLock(){ if(!PIN) document.getElementById('lock').style.display='flex'; }
-async function unlock(){
-  const pin = document.getElementById('pinInput').value.trim();
-  if(!pin) return;
-  try{
-    const r = await fetch('/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin})});
-    const d = await r.json();
-    if(d.ok){ PIN=pin; sessionStorage.setItem('kronos_pin',pin); document.getElementById('lock').style.display='none'; }
-    else document.getElementById('lockMsg').innerText='❌ Wrong PIN';
-  }catch{ document.getElementById('lockMsg').innerText='❌ Server not reachable'; }
-}
-// CLOCK + SERVER
+async function unlock(){ const pin=document.getElementById('pinInput').value.trim(); if(!pin) return; try{ const r=await fetch('/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin})}); const d=await r.json(); if(d.ok){ PIN=pin; sessionStorage.setItem('faceless_pin',pin); document.getElementById('lock').style.display='none'; } else document.getElementById('lockMsg').innerText='❌ Wrong PIN - Check Render DASHBOARD_PIN'; }catch{ document.getElementById('lockMsg').innerText='❌ Server not reachable - Open Render link, not file'; } }
 setInterval(()=>{ const d=new Date(); document.getElementById('clock').innerText=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); },1000);
-(async()=>{ try{ const r=await fetch('/api/status'); const pill=document.getElementById('serverPill'); if(r&&r.ok){ pill.classList.add('live'); document.getElementById('serverText').innerText='Server online'; } else document.getElementById('serverText').innerText='Server unknown'; }catch{ document.getElementById('serverText').innerText='Server unknown'; } })();
+(async()=>{ try{ const r=await fetch('/api/status'); const pill=document.getElementById('serverPill'); if(r&&r.ok){ pill.classList.add('live'); document.getElementById('serverText').innerText='Server online'; } else document.getElementById('serverText').innerText='Server unknown'; }catch{ document.getElementById('serverText').innerText='Server not reachable'; } })();
 function openWhatsApp(){ window.open('https://wa.me/','_blank'); }
-let currentCode='', countdownInt=null, checkInt=null;
-function copyCode(){ if(!currentCode) return; navigator.clipboard.writeText(currentCode).then(()=>{ document.querySelector('.copy').innerText='Copied'; setTimeout(()=>document.querySelector('.copy').innerText='Copy code',1500); }); }
-function startTimer(){ let sec=60; document.getElementById('timer').innerText=sec; clearInterval(countdownInt); countdownInt=setInterval(()=>{ sec--; document.getElementById('timer').innerText=sec; if(sec<=0){ clearInterval(countdownInt); document.getElementById('msg').innerHTML='<div class="err">Code expired. Tap Get pairing code again.</div>'; } },1000); }
-function setStep(n){ document.getElementById('stepLabel').innerText='Step '+n+' of 4'; }
+let currentCode='',countdownInt=null,checkInt=null;
+function copyCode(){ if(!currentCode) return; navigator.clipboard.writeText(currentCode).then(()=>{}); }
+function startTimer(){ let sec=60; document.getElementById('timer').innerText=sec; clearInterval(countdownInt); countdownInt=setInterval(()=>{ sec--; document.getElementById('timer').innerText=sec; if(sec<=0){ clearInterval(countdownInt); document.getElementById('msg').innerHTML='<div class="err">Code expired. Try again.</div>'; } },1000); }
 async function getCode(){
-  const input=document.getElementById('number');
-  let number=input.value.trim().replace(/\D/g,'');
-  const btn=document.getElementById('btn'), msg=document.getElementById('msg'), codeBox=document.getElementById('codeBox'), progress=document.getElementById('progress');
+  const input=document.getElementById('number'); let number=input.value.trim().replace(/\D/g,'');
+  const btn=document.getElementById('btn'),msg=document.getElementById('msg'),codeBox=document.getElementById('codeBox'),progress=document.getElementById('progress');
   document.getElementById('successBox').style.display='none';
-  if(!number || number.length < 10){ msg.innerHTML='<div class="err">Enter full number with country code. Example: 2349035962699</div>'; input.focus(); return; }
-  btn.disabled=true; btn.innerText='Requesting code…'; progress.style.display='block'; msg.innerHTML='<div class="info">Requesting code from server…</div>'; setStep(1);
+  if(!number||number.length<10){ msg.innerHTML='<div class="err">Enter full number e.g. 2349035962699</div>'; return; }
+  btn.disabled=true; btn.innerText='Requesting code…'; progress.style.display='block'; msg.innerHTML='<div class="info">Requesting code from server…</div>';
   try{
     const res=await fetch('/api/pair',{method:'POST',headers:{'Content-Type':'application/json','x-dashboard-pin':PIN},body:JSON.stringify({number})});
-    const data=await res.json();
-    progress.style.display='none';
-    if(data.success && data.pairingCode){
-      currentCode=data.pairingCode; codeBox.style.display='block'; document.getElementById('codeText').innerText=data.pairingCode;
-      msg.innerHTML='<div class="ok">Code ready. Copy it and paste in WhatsApp.</div>'; startTimer(); setStep(2); clearInterval(checkInt);
-      checkInt=setInterval(async()=>{ try{ const s=await fetch('/api/status/'+number).then(r=>r.json()); if(s.session && s.session.status==='online'){ document.getElementById('successBox').style.display='block'; msg.innerHTML='<div class="ok">Connected.</div>'; setStep(4); clearInterval(checkInt); clearInterval(countdownInt); } }catch{} },4000);
-    } else if(data.paired || data.status==='online'){ msg.innerHTML='<div class="ok">Already online.</div>'; document.getElementById('successBox').style.display='block'; setStep(4);
-    } else { msg.innerHTML='<div class="err">'+(data.error || 'Could not get code. Try again.')+'</div>'; }
-  }catch(e){ progress.style.display='none'; msg.innerHTML='<div class="err">Server error. Check connection and try again.</div>'; }
+    const data=await res.json(); progress.style.display='none';
+    if(data.success&&data.pairingCode){ currentCode=data.pairingCode; codeBox.style.display='block'; document.getElementById('codeText').innerText=data.pairingCode; msg.innerHTML='<div class="ok">Code ready.</div>'; startTimer(); }
+    else msg.innerHTML='<div class="err">'+(data.error||'Could not get code')+'</div>';
+  }catch(e){ progress.style.display='none'; msg.innerHTML='<div class="err">❌ Server not reachable - Open your Render URL, not the file. Example: https://your-app.onrender.com</div>'; }
   btn.disabled=false; btn.innerText='Get pairing code';
 }
 </script>
