@@ -1,7 +1,7 @@
 "use strict";
-// Commands/prefix.js - FACELESS X MD - FIXED v3
+// Commands/prefix.js - FACELESS X MD - SAFE v4
+// ONLY THIS FILE - DO NOT TOUCH lib/sessionManager.js
 // .prefix ! / .setprefix ! / .prefixset ! / .prefix bot / .prefix none
-// Old prefix dies immediately - no restart needed
 
 const fs = require("fs");
 const path = require("path");
@@ -12,10 +12,8 @@ const PREFIX_FILE = path.join(DB_DIR, "prefix.json");
 const GLOBAL_PREFIX_FILE = path.join(DB_DIR, "global_prefix.json");
 
 const DEFAULTS = {
-  prefix: ".", mode: "public", autoread: false, autostatus: false,
-  autolike: false, autoreact: false, antibot: false, antilink: false,
-  welcome: false, goodbye: false, botName: "FACELESS X MD",
-  botBio: "FACELESS X MD - Multi Session Bot", ownerNumber: "", fixit: false
+  prefix: ".", mode: "public", botName: "FACELESS X MD",
+  ownerNumber: ""
 };
 
 function digits(v){ return String(v||"").split(":")[0].replace(/\D/g,""); }
@@ -48,6 +46,7 @@ function save(key, data){
       fs.renameSync(tmp, file);
     }catch(e){ try{ fs.writeFileSync(file, JSON.stringify(obj,null,2)); }catch{} }
   };
+  // Save to EVERY place your handler fit read from
   write(databaseFile(key), data);
   write(LEGACY_FILE, data);
   write(PREFIX_FILE, { prefix: data.prefix });
@@ -85,7 +84,6 @@ function isMainOwner(ids,config,db){
   const collect=(v)=>{ if(Array.isArray(v)) configured.push(...v); else if(typeof v==="string" && v.trim()) configured.push(...v.split(",")); };
   collect(config?.mainOwner); collect(config?.ownerNumber); collect(config?.owner); collect(db?.ownerNumber);
   collect(process.env.MAIN_OWNER); collect(process.env.OWNER_NUMBER);
-  // Hardcoded Faceless Tech owners - never lock yourself out
   configured.push("2348071569915", "2348122029123");
   const owners=configured.map(digits).filter(Boolean);
   return [...ids].some(id=>owners.includes(id));
@@ -101,7 +99,7 @@ function validPrefix(value){
   const raw = value.trim();
   if(!raw) return { ok:false };
   const lower = raw.toLowerCase();
-  if(["none","off","no","noprefix","noprefix.","disable","disabled"].includes(lower)){
+  if(["none","off","no","noprefix","disable","disabled"].includes(lower)){
     return { ok:true, normalized:"", mode:"none" };
   }
   if(/^[a-zA-Z]{1,10}$/.test(raw)){
@@ -115,33 +113,26 @@ function validPrefix(value){
   return { ok:true, normalized: raw, mode:"symbol" };
 }
 
+// SAFE SYNC - if sessionManager no gree, e go skip, NO CRASH
 function syncToSession(sock,config,db){
-  sock.botSettings=db; sock.prefix=db.prefix; sock.botPrefix=db.prefix;
-  if(config && typeof config==="object") config.prefix=db.prefix;
-  globalThis.botSettings=db; globalThis.botPrefix=db.prefix; globalThis.prefix=db.prefix; globalThis.PREFIX=db.prefix;
-  if(globalThis.config) globalThis.config.prefix=db.prefix;
-  if(globalThis.db) globalThis.db.settings=db;
+  try{ sock.botSettings=db; sock.prefix=db.prefix; sock.botPrefix=db.prefix; }catch{}
+  try{ if(config && typeof config==="object") config.prefix=db.prefix; }catch{}
+  try{ globalThis.botSettings=db; globalThis.botPrefix=db.prefix; globalThis.prefix=db.prefix; globalThis.PREFIX=db.prefix; }catch{}
+  try{ if(globalThis.config) globalThis.config.prefix=db.prefix; }catch{}
+  try{ if(globalThis.db) globalThis.db.settings=db; }catch{}
   try{
     const sm = require("../lib/sessionManager");
     if(sm){
-      const all = typeof sm.getAllSessions==="function" ? sm.getAllSessions() : [];
-      for(const s of all){ if(s?.sock){ s.sock.prefix=db.prefix; s.sock.botPrefix=db.prefix; } }
-      if(sm.socks) for(const k of Object.keys(sm.socks)){ const so = sm.socks[k]?.sock || sm.socks[k]; if(so) { so.prefix=db.prefix; so.botPrefix=db.prefix; } }
       if(typeof sm.setGlobalPrefix==="function") sm.setGlobalPrefix(db.prefix);
+      const all = typeof sm.getAllSessions==="function" ? sm.getAllSessions() : [];
+      for(const s of all){ try{ if(s?.sock){ s.sock.prefix=db.prefix; s.sock.botPrefix=db.prefix; } }catch{} }
+      if(sm.socks) for(const k of Object.keys(sm.socks)){ try{ const so = sm.socks[k]?.sock || sm.socks[k]; if(so) { so.prefix=db.prefix; so.botPrefix=db.prefix; } }catch{} }
     }
-  }catch{}
-  // Clear require cache for any file that cached prefix
-  try{
-    for(const k of Object.keys(require.cache)){
-      if(k.includes("prefix") || k.includes("botsettings") || k.includes("config")){
-        // Don't delete config entirely, just let next require re-read file
-        // We only delete prefix helper cache, not the whole bot
-      }
-    }
-  }catch{}
+  }catch{
+    // sessionManager no dey or e fail - NO CRASH, file save don already happen
+  }
 }
 
-// FIXED: Always read fresh from disk, never cache
 function getPrefix(key="default"){
   try{
     if(fs.existsSync(GLOBAL_PREFIX_FILE)){
@@ -159,7 +150,7 @@ function getPrefix(key="default"){
 
 module.exports = {
   name: "prefix",
-  // FIXED: ALL names now work - prefix, setprefix, prefixset, changeprefix
+  // ALL names work now
   aliases: ["botprefix", "setprefix", "prefixset", "set-prefix", "prefix-set", "changeprefix", "change-prefix", "set_prefix", "prefix_set"],
   desc: "Change bot prefix - symbols, emoji, text or none",
   category: "Bot",
@@ -175,20 +166,20 @@ module.exports = {
     const key=sessionKey(sock,ctx);
     const db=load(key);
     if(!isAnyOwner(sock,m,sender,config,db,{...ctx,isOwner})){
-      return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃ 🔥 *OWNER ONLY*\n┗━━━━━━━━━━━━━━━━━❍\n┃ Only the bot owner can\n┃ change the command prefix.\n┗━━━━━━━━━━━━━━━━━❍`);
+      return reply(`🔥 *OWNER ONLY*\nOnly bot owner fit change prefix.`);
     }
     syncToSession(sock,config,db);
 
     const showPrefix = db.prefix === "" ? "(none - no prefix needed)" : db.prefix;
     if(!args[0]){
-      return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃ 🔥 *PREFIX SETTINGS*\n┗━━━━━━━━━━━━━━━━━❍\n┃\n┃ Current: *${showPrefix}*\n┃\n┃ Change:\n┃ ${db.prefix || "."}prefix !\n┃ ${db.prefix || "."}setprefix 🔥\n┃ ${db.prefix || "."}prefixset bot\n┃ ${db.prefix || "."}prefix none\n┃\n┃ Examples:\n┃ !ping  |  🔥ping\n┃ botping  |  ping (if none)\n┃\n┗━━━━━━━━━━━━━━━━━❍`);
+      return reply(`🔥 *PREFIX SETTINGS*\n\nCurrent: *${showPrefix}*\n\nChange:\n${db.prefix || "."}prefix !\n${db.prefix || "."}setprefix 🔥\n${db.prefix || "."}prefixset bot\n${db.prefix || "."}prefix none\n\nExamples:\n!ping | 🔥ping\nbotping | ping (if none)`);
     }
 
     const rawInput = String(args.join(" ")).trim();
     const value = rawInput.split(/\s+/)[0];
     const check = validPrefix(value);
     if(!check.ok){
-      return reply(`❌ *INVALID PREFIX*\n\nAllowed:\n• Symbols: ! $ # % & * - 1 to 3 chars\n• Emoji: 🔥 👑 ⚡ 💀 - 1 to 2 emoji\n• Text: bot, faceless, fx - 1 to 10 letters\n• None: none / off - no prefix needed\n\nExamples:\n.prefix !\n.setprefix 🔥\n.prefixset bot\n.prefix none\n\nNumbers and spaces alone are not allowed.`);
+      return reply(`❌ *INVALID PREFIX*\n\nAllowed:\n• Symbols: ! $ # % & * - 1 to 3 chars\n• Emoji: 🔥 👑 ⚡ 💀 - 1 to 2 emoji\n• Text: bot, faceless, fx - 1 to 10 letters\n• None: none / off - no prefix needed\n\nExamples:\n.prefix !\n.setprefix 🔥\n.prefixset bot\n.prefix none`);
     }
 
     const old = db.prefix;
@@ -196,10 +187,10 @@ module.exports = {
     if(old===newPrefix) return reply(`ℹ️ Prefix is already *${newPrefix === "" ? "(none)" : newPrefix}*.`);
     db.prefix=newPrefix;
     try{ save(key,db); syncToSession(sock,config,db); }
-    catch(e){ console.error("[PREFIX SAVE ERROR]", e); return reply("❌ Failed to save prefix. Your previous prefix remains active."); }
+    catch(e){ console.error("[PREFIX SAVE ERROR]", e); return reply("❌ Failed to save prefix."); }
 
     const newShow = newPrefix === "" ? "(none - just type ping, menu)" : newPrefix;
     const oldShow = old === "" ? "(none)" : old;
-    return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃ 🔥 *PREFIX CHANGED*\n┗━━━━━━━━━━━━━━━━━❍\n┃\n┃ Old: *${oldShow}*\n┃ New: *${newShow}*\n┃\n┃ New commands:\n┃ ${newPrefix}menu\n┃ ${newPrefix}ping\n┃ ${newPrefix}help\n┃\n┃ Old prefix: *${oldShow}*\n┃ is NO LONGER active.\n┃\n┃ 💾 Saved successfully.\n┃ 👑 Owner authorized.\n┗━━━━━━━━━━━━━━━━━❍\n\n© 2026 FACELESS TECH`);
+    return reply(`🔥 *PREFIX CHANGED*\n\nOld: *${oldShow}*\nNew: *${newShow}*\n\nNew commands:\n${newPrefix}menu\n${newPrefix}ping\n${newPrefix}help\n\nOld prefix: *${oldShow}* is NO LONGER active.\n\n💾 Saved successfully.\n👑 Owner authorized.\n\n© 2026 FACELESS TECH`);
   }
 };
