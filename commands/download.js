@@ -1,6 +1,8 @@
-// Commands/download.js - FACELESS X MD - FIXED
-// Uses yt-dlp-exec (from your package.json) + ytdl-core fallback + public APIs
-// No API key. If one method dies, it tries the next.
+"use strict";
+// Commands/download.js - FACELESS X MD - FIXED v2
+// FIX: YouTube "Sign in to confirm you're not a bot" - Render IP blocked for web client
+// FIX: yt-dlp android client first -> Cobalt API -> ytdl-core
+// FIX: Always send full details (title, channel, duration, views, thumbnail) + media
 
 const axios = require("axios");
 const fs = require("fs");
@@ -11,6 +13,7 @@ const ytdl = require("@distube/ytdl-core");
 
 const MAX_FILE = 64 * 1024 * 1024;
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36";
+const ANDROID_UA = "com.google.android.youtube/19.09.37 (Linux; U; Android 13; en_US)";
 const client = axios.create({ timeout: 60000, headers: { "User-Agent": UA } });
 
 function validHttpUrl(v){ try{ const u=new URL(v); return u.protocol==="http:"||u.protocol==="https:"; }catch{ return false; } }
@@ -23,8 +26,10 @@ function getYoutubeId(input){
   }catch{ return null; }
 }
 function safeFilename(v, fb="download"){ return String(v||fb).replace(/[<>:"/\\|?*\x00-\x1F]/g,"_").replace(/\s+/g," ").trim().slice(0,90)||fb; }
-async function fetchBuffer(url){
-  const r = await client.get(url, { responseType:"arraybuffer", maxContentLength:MAX_FILE, maxBodyLength:MAX_FILE });
+function formatViews(n){ n=Number(n||0); if(n>=1e6) return (n/1e6).toFixed(1)+"M"; if(n>=1e3) return (n/1e3).toFixed(1)+"K"; return String(n); }
+function formatDuration(sec){ sec=Number(sec||0); if(!sec) return "Unknown"; const h=Math.floor(sec/3600), m=Math.floor((sec%3600)/60), s=sec%60; if(h) return `${h}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`; return `${m}:${String(s).padStart(2,"0")}`; }
+async function fetchBuffer(url, extraHeaders={}){
+  const r = await client.get(url, { responseType:"arraybuffer", maxContentLength:MAX_FILE, maxBodyLength:MAX_FILE, headers: extraHeaders });
   const buf = Buffer.from(r.data);
   if(!buf.length) throw new Error("Empty file from provider");
   if(buf.length>MAX_FILE) throw new Error("File > 64MB - WhatsApp limit");
@@ -32,33 +37,98 @@ async function fetchBuffer(url){
 }
 async function fetchJson(url){ const r=await client.get(url,{headers:{Accept:"application/json"}}); return r.data; }
 
-// --- YT-DLP CORE FIX: Try yt-dlp, then ytdl-core, then Invidious ---
-async function downloadWithYtdlp(url, isAudio){
-  const tmp = path.join(os.tmpdir(), `faceless_${Date.now()}.${isAudio?"m4a":"mp4"}`);
-  // yt-dlp-exec downloads binary automatically on first run
-  await ytdlp(url, {
-    output: tmp,
-    format: isAudio ? "bestaudio[ext=m4a]/bestaudio/best" : "mp4[height<=720]/best[height<=720]/best",
-    noPlaylist: true,
-    quiet: true,
-    noWarnings: true,
-  });
-  if(!fs.existsSync(tmp)) throw new Error("yt-dlp returned no file");
-  const buf = fs.readFileSync(tmp);
-  try{ fs.unlinkSync(tmp); }catch{}
-  return buf;
+// ===== YOUTUBE INFO (no download, for full details) =====
+async function getYoutubeInfo(url, id){
+  try{
+    const info = await ytdl.getInfo(url, { requestOptions:{ headers:{ "User-Agent": ANDROID_UA } } });
+    const d = info.videoDetails;
+    return { title:d.title||"Unknown", author:d.author?.name||d.ownerChannelName||"Unknown", duration:formatDuration(d.lengthSeconds), views:formatViews(d.viewCount), likes:formatViews(d.likes), thumbnail:d.thumbnails?.[d.thumbnails.length-1]?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, url:`https://youtube.com/watch?v=${id}` };
+  }catch{
+    return { title:"YouTube Video", author:"Unknown", duration:"Unknown", views:"Unknown", likes:"Unknown", thumbnail:`https://i.ytimg.com/vi/${id}/hqdefault.jpg`, url:`https://youtube.com/watch?v=${id}` };
+  }
+}
+async function sendDetails(sock, from, m, info, type){
+  const caption = `📥 *DOWNLOAD DETAILS*\n\n🎬 *Title:* ${info.title}\n👤 *Channel:* ${info.author}\n⏱️ *Duration:* ${info.duration}\n👁️ *Views:* ${info.views}\n👍 *Likes:* ${info.likes}\n🎧 *Type:* ${type}\n🔗 *Link:* ${info.url}\n\n© FACELESS X MD`;
+  try{
+    if(info.thumbnail){
+      const {buffer} = await fetchBuffer(info.thumbnail);
+      await sock.sendMessage(from, { image:buffer, caption }, { quoted:m });
+      return;
+    }
+  }catch{}
+  await sock.sendMessage(from, { text: caption }, { quoted:m });
+}
+
+// ===== DOWNLOAD CHAIN =====
+// 1. yt-dlp ANDROID (bypasses "Sign in to confirm you're not a bot" on Render)
+// 2. yt-dlp IOS
+// 3. Cobalt API (no yt-dlp, server-side)
+// 4. ytdl-core
+async function downloadWithYtdlp(url, isAudio, attempt=0){
+  const tmp = path.join(os.tmpdir(), `faceless_${Date.now()}_${attempt}.${isAudio?"m4a":"mp4"}`);
+  const clients = [
+    { name:"android", args:{ extractorArgs: "youtube:player_client=android", addHeader: [`User-Agent:${ANDROID_UA}`] } },
+    { name:"ios", args:{ extractorArgs: "youtube:player_client=ios" } },
+    { name:"web", args:{ extractorArgs: "youtube:player_client=web" } },
+  ];
+  const c = clients[attempt] || clients[0];
+  try{
+    await ytdlp(url, {
+      output: tmp,
+      format: isAudio ? "bestaudio[ext=m4a]/bestaudio/best" : "mp4[height<=720]/best[height<=720]/best",
+      noPlaylist: true,
+      quiet: true,
+      noWarnings: true,
+      noCheckCertificates: true,
+      geoBypass: true,
+      ...c.args,
+    });
+    if(!fs.existsSync(tmp)) throw new Error("yt-dlp returned no file");
+    const buf = fs.readFileSync(tmp);
+    try{ fs.unlinkSync(tmp); }catch{}
+    if(buf.length < 1000) throw new Error("yt-dlp file too small");
+    return buf;
+  }catch(e){
+    try{ if(fs.existsSync(tmp)) fs.unlinkSync(tmp); }catch{}
+    if(attempt < 2) return downloadWithYtdlp(url, isAudio, attempt+1);
+    throw e;
+  }
+}
+async function downloadViaCobalt(url, isAudio){
+  // Cobalt - https://api.cobalt.tools
+  const res = await axios.post("https://api.cobalt.tools/api/json", {
+    url, isAudioOnly: isAudio, aFormat: isAudio ? "mp3" : undefined,
+    filenameStyle: "basic", videoQuality: "720",
+  }, { timeout: 60000, headers: { "Content-Type":"application/json", Accept:"application/json" } });
+  const data = res.data;
+  if(data?.status==="error") throw new Error(data?.text || "Cobalt error");
+  const dlUrl = data?.url;
+  if(!dlUrl) throw new Error("Cobalt returned no download URL");
+  const { buffer } = await fetchBuffer(dlUrl);
+  return buffer;
 }
 async function downloadYoutubeFallback(id, isAudio){
-  // ytdl-core fallback
   const url = `https://www.youtube.com/watch?v=${id}`;
   if(!ytdl.validateURL(url)) throw new Error("Invalid YouTube URL");
-  const info = await ytdl.getInfo(url);
+  const info = await ytdl.getInfo(url, { requestOptions:{ headers:{ "User-Agent": ANDROID_UA } } });
   const format = isAudio
     ? ytdl.chooseFormat(info.formats, { quality:"highestaudio", filter:"audioonly" })
     : ytdl.chooseFormat(info.formats, { quality:"lowestvideo", filter:"videoandaudio" });
   if(!format?.url) throw new Error("No format from ytdl-core");
   const { buffer } = await fetchBuffer(format.url);
   return { buffer, title: info.videoDetails.title };
+}
+
+// Master: tries all 3, returns buffer + which method worked
+async function downloadYoutubeSmart(url, isAudio){
+  let lastErr = null;
+  try{ const buf = await downloadWithYtdlp(url, isAudio); return { buffer:buf, method:"yt-dlp android" }; }
+  catch(e){ lastErr=e; console.log("[DL] yt-dlp android/ios/web failed:", e.message?.slice(0,200)); }
+  try{ const buf = await downloadViaCobalt(url, isAudio); return { buffer:buf, method:"cobalt" }; }
+  catch(e){ lastErr=e; console.log("[DL] Cobalt failed:", e.message?.slice(0,200)); }
+  try{ const {buffer} = await downloadYoutubeFallback(getYoutubeId(url), isAudio); return { buffer, method:"ytdl-core" }; }
+  catch(e){ lastErr=e; console.log("[DL] ytdl-core failed:", e.message?.slice(0,200)); }
+  throw lastErr || new Error("All download methods failed - YouTube is blocking this server IP. Try again in a few minutes or use a different link.");
 }
 
 module.exports = {
@@ -78,7 +148,7 @@ module.exports = {
     const sub = (args[0]||"help").toLowerCase();
     const input = args.slice(1).join(" ").trim();
     const quoted = m ? {quoted:m} : {};
-    const menu = "📥 *FACELESS DOWNLOAD*\n\n*YOUTUBE*\n• .download youtube <link>\n• .download ytaudio <link>\n• .download song <name>\n• .download thumbnail <link>\n\n*SOCIAL*\n• .download tiktok <link>\n• .download twitter <link>\n• .download instagram <link>\n• .download facebook <link>\n\n*IMAGES & FILES*\n• .download image <search>\n• .download wallpaper <search>\n• .download meme\n• .download gif <search>\n• .download sticker <direct image URL>\n• .download pinterest <direct image URL>\n• .download file <direct file URL>\n• .download qr <text>\n\nNo API key. yt-dlp first, fallback auto.";
+    const menu = "📥 *FACELESS DOWNLOAD*\n\n*YOUTUBE*\n• .download youtube <link>\n• .download ytaudio <link>\n• .download song <name>\n• .download thumbnail <link>\n\n*SOCIAL*\n• .download tiktok <link>\n• .download twitter <link>\n• .download instagram <link>\n• .download facebook <link>\n\n*IMAGES & FILES*\n• .download image <search>\n• .download wallpaper <search>\n• .download meme\n• .download gif <search>\n• .download sticker <direct image URL>\n• .download pinterest <direct image URL>\n• .download file <direct file URL>\n• .download qr <text>\n\nNo API key. yt-dlp android -> Cobalt -> ytdl-core.";
 
     if(["help","list","menu"].includes(sub)) return reply(menu);
 
@@ -89,21 +159,15 @@ module.exports = {
         const id = getYoutubeId(input);
         if(!id) return reply("Invalid YouTube link.");
         const isAudio = ["ytaudio","audio"].includes(sub);
-        await reply(isAudio ? "⏳ Getting YouTube audio via yt-dlp..." : "⏳ Downloading YouTube video via yt-dlp...");
-        try{
-          const buf = await downloadWithYtdlp(input, isAudio);
-          if(isAudio) return sock.sendMessage(from,{audio:buf,mimetype:"audio/mp4",fileName:`${safeFilename("audio")}.m4a`,ptt:false},quoted);
-          return sock.sendMessage(from,{video:buf,mimetype:"video/mp4",caption:"📥 Downloaded - FACELESS X MD"},quoted);
-        }catch(e1){
-          console.log("[DL] yt-dlp failed, trying ytdl-core:", e1.message);
-          await reply("⚠️ yt-dlp failed, trying backup...");
-          const {buffer,title} = await downloadYoutubeFallback(id, isAudio);
-          if(isAudio) return sock.sendMessage(from,{audio:buffer,mimetype:"audio/mp4",fileName:`${safeFilename(title)}.m4a`},quoted);
-          return sock.sendMessage(from,{video:buffer,mimetype:"video/mp4",caption:`📥 ${title}`},quoted);
-        }
+        const info = await getYoutubeInfo(input, id);
+        await sendDetails(sock, from, m, info, isAudio ? "Audio (MP3/M4A)" : "Video (MP4 720p)");
+        await reply(`⏳ Downloading ${isAudio?"audio":"video"}... trying yt-dlp android → Cobalt → ytdl-core`);
+        const { buffer, method } = await downloadYoutubeSmart(input, isAudio);
+        if(isAudio) return sock.sendMessage(from,{audio:buffer,mimetype:"audio/mp4",fileName:`${safeFilename(info.title)}.m4a`,ptt:false},quoted);
+        return sock.sendMessage(from,{video:buffer,mimetype:"video/mp4",caption:`📥 ${info.title}\n👤 ${info.author} | ⏱️ ${info.duration} | Via ${method}\n© FACELESS X MD`},quoted);
       }
 
-      // --- SONG SEARCH - FIXED (uses yt-search from package.json) ---
+      // --- SONG SEARCH - FIXED ---
       if(sub==="song"){
         if(!input) return reply("Usage: .download song <song name>");
         await reply("🔎 Searching song...");
@@ -111,12 +175,14 @@ module.exports = {
         const res = await yts(input);
         const v = res.videos?.[0];
         if(!v) throw new Error("No song found");
-        await reply(`🎵 Found: ${v.title}\n⏳ Downloading audio...`);
-        const buf = await downloadWithYtdlp(v.url, true);
-        return sock.sendMessage(from,{audio:buf,mimetype:"audio/mp4",fileName:`${safeFilename(v.title)}.m4a`},quoted);
+        const info = { title:v.title, author:v.author?.name||"Unknown", duration:formatDuration(v.seconds), views:formatViews(v.views), likes:"-", thumbnail:v.thumbnail, url:v.url };
+        await sendDetails(sock, from, m, info, "Audio (Song)");
+        await reply("⏳ Downloading audio...");
+        const { buffer } = await downloadYoutubeSmart(v.url, true);
+        return sock.sendMessage(from,{audio:buffer,mimetype:"audio/mp4",fileName:`${safeFilename(v.title)}.m4a`},quoted);
       }
 
-      // --- TIKTOK / IG / FB - FIXED (yt-dlp first, API fallback) ---
+      // --- TIKTOK / IG / FB ---
       if(["tiktok","instagram","facebook","fb","ig"].includes(sub)){
         if(!input) return reply(`Usage: .download ${sub} <public link>`);
         if(!validHttpUrl(input)) return reply("Invalid URL.");
@@ -157,7 +223,7 @@ module.exports = {
         }
       }
 
-      // --- IMAGE / WALLPAPER / MEME / GIF / STICKER / PINTEREST / THUMBNAIL / QR / FILE (keep your old logic, it was good) ---
+      // --- IMAGE / WALLPAPER / MEME / GIF / STICKER / PINTEREST / THUMBNAIL / QR / FILE ---
       if(sub==="image"||sub==="wallpaper"){
         if(!input) return reply(`Usage: .download ${sub} <search words>`);
         await reply("🔎 Searching Wikimedia...");
