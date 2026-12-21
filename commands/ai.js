@@ -1,28 +1,55 @@
-// Commands/ai.js - AI with Groq - 30 cmds - Fixed models + key
+"use strict";
+// ============================================================
+// FACELESS X MD - AI with Groq - 30 Commands
+// Arranged: Chat | Write | Code | Fun | Help | Image
+// Key: GROQ_API_KEY in .env only - never inside file
+// ============================================================
+
 const axios = require("axios");
 
-// ─── FIX: Read key + model EVERY time, not once at top ───
-function getKey() { return process.env.GROQ_API_KEY || globalThis.GROQ_API_KEY || ""; }
+// ------------------------------------------------------------
+// 1. CONFIG
+// ------------------------------------------------------------
+function getKey() {
+  return process.env.GROQ_API_KEY || globalThis.GROQ_API_KEY || "";
+}
+
 const FALLBACK_MODELS = [
   process.env.GROQ_MODEL || "openai/gpt-oss-20b",
   "openai/gpt-oss-20b",
   "openai/gpt-oss-120b",
-  "qwen/qwen3-32b"
+  "qwen/qwen3-32b",
 ];
 
-async function groq(prompt, system = "You are FACELESS X MD, a helpful WhatsApp bot. Reply short, clear, in simple English. Use emojis.") {
+const DEFAULT_SYSTEM =
+  "You are FACELESS X MD, a helpful WhatsApp bot. Reply short, clear, in simple English. Use emojis.";
+
+// ------------------------------------------------------------
+// 2. GROQ CALL - Tries models in order
+// ------------------------------------------------------------
+async function groq(prompt, system = DEFAULT_SYSTEM) {
   const key = getKey();
   if (!key) throw new Error("NO_GROQ_KEY");
 
   let lastError = null;
   for (const model of [...new Set(FALLBACK_MODELS)]) {
     try {
-      const r = await axios.post("https://api.groq.com/openai/v1/chat/completions", {
-        model,
-        messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
-        temperature: 0.7,
-        max_tokens: 800
-      }, { headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, timeout: 30000 });
+      const r = await axios.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+          model,
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: prompt },
+          ],
+          temperature: 0.7,
+          max_tokens: 800,
+        },
+        {
+          headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+          timeout: 30000,
+        }
+      );
       const out = r.data?.choices?.[0]?.message?.content?.trim();
       if (!out) continue;
       console.log(`[AI OK] Model: ${model}`);
@@ -32,67 +59,182 @@ async function groq(prompt, system = "You are FACELESS X MD, a helpful WhatsApp 
       const status = e.response?.status;
       console.log(`[AI FAIL] ${model} -> ${status} ${e.response?.data?.error?.message || e.message}`);
       if (status === 401) throw new Error("INVALID_GROQ_KEY");
-      if (status === 404 || status === 400) continue; // Model dead -> try next
+      if (status === 404 || status === 400) continue;
       if (status === 429) throw new Error("GROQ_RATE_LIMIT");
     }
   }
   throw lastError || new Error("GROQ_ALL_FAILED");
 }
 
+// ------------------------------------------------------------
+// 3. COMMANDS - Grouped, one place only
+// ------------------------------------------------------------
+// Format: name: { group, prompt: (text) => string, system?, needText: true/false }
+const COMMANDS = {
+
+  // ----- 💬 CHAT -----
+  ai:       { group: "Chat", prompt: (t) => t },
+  gpt:      { group: "Chat", prompt: (t) => t },
+  ask:      { group: "Chat", prompt: (t) => t },
+  explain:  { group: "Chat", prompt: (t) => `Explain this in simple way, step by step: ${t}` },
+
+  // ----- ✍️ WRITE -----
+  story:    { group: "Write", prompt: (t) => `Write a short interesting story about: ${t}. Max 300 words.` },
+  poem:     { group: "Write", prompt: (t) => `Write a beautiful short poem about: ${t}` },
+  essay:    { group: "Write", prompt: (t) => `Write a short school essay about: ${t}. Simple English, 250 words.` },
+  caption:  { group: "Write", prompt: (t) => `Give 5 cool WhatsApp / Instagram captions for: ${t}. With emojis and hashtags.` },
+  letter:   { group: "Write", prompt: (t) => `Write a formal / friendly letter about: ${t}` },
+  email:    { group: "Write", prompt: (t) => `Write a professional email about: ${t}` },
+  cv:       { group: "Write", prompt: (t) => `Write a short CV / bio for a person named: ${t}. For WhatsApp bot user.` },
+  business: { group: "Write", prompt: (t) => `Give a business plan idea for: ${t}. In Nigeria, low budget, step by step.` },
+
+  // ----- 💻 CODE -----
+  code:       { group: "Code", prompt: (t) => `Write code for: ${t}. Give only code + short explanation.`, system: "You are a coding expert. Reply with clean code." },
+  debug:      { group: "Code", prompt: (t) => `Find bug and fix this code:\n${t}`, system: "You are a coding expert." },
+  summarize:  { group: "Code", prompt: (t) => `Summarize this in short bullet points:\n${t}` },
+  translate:  { group: "Code", prompt: (t) => `Translate this to English, Pidgin, and Yoruba if possible:\n${t}` },
+
+  // ----- 🎉 FUN -----
+  roast:   { group: "Fun", prompt: (t) => `Roast this person playfully, funny, NO slur, NO hate, NO insult about body/race/family: ${t}. Keep it funny and light.` },
+  pickup:  { group: "Fun", prompt: () => `Give 5 funny sweet pickup lines. Clean, no dirty.`, needText: false },
+  song:    { group: "Fun", prompt: (t) => `Write short song lyrics about: ${t}. Catchy chorus.` },
+  rap:     { group: "Fun", prompt: (t) => `Write a short funny rap about: ${t}. 8 bars.` },
+  joke:    { group: "Fun", prompt: () => `Tell one funny clean joke.`, needText: false },
+
+  // ----- 🧠 HELP -----
+  advice: { group: "Help", prompt: (t) => `Give good practical advice about: ${t}. Short, real, helpful.` },
+  idea:   { group: "Help", prompt: (t) => `Give 10 creative ideas for: ${t}` },
+  name:   { group: "Help", prompt: (t) => `Give 10 cool names for: ${t}` },
+  quiz:   { group: "Help", prompt: (t) => `Make a 5 question quiz about: ${t}. With answers at end.` },
+  test:   { group: "Help", prompt: (t) => `Make a 5 question test about: ${t}. With answers.` },
+  tutor:  { group: "Help", prompt: (t) => `Teach me like a teacher, step by step, simple: ${t}` },
+
+  // ----- 🖼️ IMAGE PROMPT (text only) -----
+  imagine: { group: "Image", prompt: (t) => `Describe an image in detail for AI image generator: ${t}. No real image, only description.` },
+  image:   { group: "Image", prompt: (t) => `Describe an image in detail for AI image generator: ${t}. No real image, only description.` },
+};
+
+// ------------------------------------------------------------
+// 4. ALIASES - Arranged, no clash with chatbot.js
+// ------------------------------------------------------------
+// Old confusing names (translate2, roast2, joke2, song2) -> clean names
+const ALIASES = {
+  chat: "ai",        // .ai chat <q> -> ai
+  translate2: "translate",
+  roast2: "roast",
+  joke2: "joke",
+  song2: "song",
+};
+
+function resolveSub(raw) {
+  const sub = String(raw || "list").toLowerCase();
+  if (COMMANDS[sub]) return sub;
+  if (ALIASES[sub]) return ALIASES[sub];
+  return sub;
+}
+
+// ------------------------------------------------------------
+// 5. HELP MENU - Arranged by group
+// ------------------------------------------------------------
+const LIST = `┏━━━━━━━━━━━━━━━━━❍
+┃ 🤖 *AI MENU - 30 CMDS*
+┃ ✧ *FACELESS X MD - GROQ*
+┗━━━━━━━━━━━━━━━━━❍
+┃
+┃ *💬 CHAT*
+┃ ├╼ .ai ai <q>
+┃ ├╼ .ai gpt <q>
+┃ ├╼ .ai ask <q>
+┃ ├╼ .ai explain <topic>
+┃
+┃ *✍️ WRITE*
+┃ ├╼ .ai story <topic>
+┃ ├╼ .ai poem <topic>
+┃ ├╼ .ai essay <topic>
+┃ ├╼ .ai caption <topic>
+┃ ├╼ .ai letter <topic>
+┃ ├╼ .ai email <topic>
+┃ ├╼ .ai cv <name>
+┃ └╼ .ai business <idea>
+┃
+┃ *💻 CODE*
+┃ ├╼ .ai code <task>
+┃ ├╼ .ai debug <code>
+┃ ├╼ .ai summarize <text>
+┃ └╼ .ai translate <text>
+┃
+┃ *🎉 FUN AI*
+┃ ├╼ .ai roast @user
+┃ ├╼ .ai pickup
+┃ ├╼ .ai song <topic>
+┃ ├╼ .ai rap <topic>
+┃ └╼ .ai joke
+┃
+┃ *🧠 HELP*
+┃ ├╼ .ai advice <topic>
+┃ ├╼ .ai idea <topic>
+┃ ├╼ .ai name <topic>
+┃ ├╼ .ai quiz <topic>
+┃ ├╼ .ai test <topic>
+┃ └╼ .ai tutor <topic>
+┃
+┃ *🖼️ IMAGE PROMPT (text only)*
+┃ ├╼ .ai imagine <prompt>
+┃ └╼ .ai image <prompt>
+┗━━━━━━━━━━━━━━━━━❍
+┃ ⚠️ .ai imagine no generate real image - only write prompt
+┗━━━━━━━━━━━━━━━━━❍`;
+
+// ------------------------------------------------------------
+// 6. MAIN
+// ------------------------------------------------------------
 module.exports = {
   name: "ai",
-  // FIX: Removed "chat" alias - it was clashing with chatbot.js
+  // File aliases - clean, no "chat" clash with chatbot.js
   aliases: ["gpt", "ask", "groq"],
   desc: "AI cmds with Groq - 30 cmds",
   category: "AI",
   ownerOnly: false,
+
   execute: async (a, b, c) => {
     let sock, m, args, from, reply;
-    if (a && a.sock) { ({ sock, m, args = [], from, reply } = a); }
-    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; reply = ctx.reply || m?.reply; }
+    if (a && a.sock) {
+      ({ sock, m, args = [], from, reply } = a);
+    } else {
+      sock = a; m = b;
+      const ctx = c || {};
+      args = ctx.args || [];
+      from = ctx.from || m?.chat || m?.from;
+      reply = ctx.reply || m?.reply;
+    }
     if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
 
-    const sub = (args[0] || "list").toLowerCase();
-    const text = args.slice(1).join(" ");
-    const list = `┏━━━━━━━━━━━━━━━━━❍\n┃ 🤖 *AI MENU - 30 CMDS*\n┃ ✧ *FACELESS X MD - GROQ*\n┗━━━━━━━━━━━━━━━━━❍\n┃\n┃ *💬 CHAT*\n┃ ├╼⟡ .ai ai <q>\n┃ ├╼⟡ .ai gpt <q>\n┃ ├╼⟡ .ai chat <q>\n┃ ├╼⟡ .ai ask <q>\n┃ ├╼⟡ .ai explain <topic>\n┃\n┃ *✍️ WRITE*\n┃ ├╼⟡ .ai story <topic>\n┃ ├╼⟡ .ai poem <topic>\n┃ ├╼⟡ .ai essay <topic>\n┃ ├╼⟡ .ai caption <topic>\n┃ ├╼⟡ .ai letter <topic>\n┃ ├╼⟡ .ai email <topic>\n┃ ├╼⟡ .ai cv <name>\n┃ ├╼⟡ .ai business <idea>\n┃\n┃ *💻 CODE*\n┃ ├╼⟡ .ai code <task>\n┃ ├╼⟡ .ai debug <code>\n┃ ├╼⟡ .ai summarize <text>\n┃ ├╼⟡ .ai translate2 <text>\n┃\n┃ *🎉 FUN AI*\n┃ ├╼⟡ .ai roast2 @user\n┃ ├╼⟡ .ai pickup\n┃ ├╼⟡ .ai song2 <topic>\n┃ ├╼⟡ .ai rap <topic>\n┃ ├╼⟡ .ai joke2\n┃\n┃ *🧠 HELP*\n┃ ├╼⟡ .ai advice <topic>\n┃ ├╼⟡ .ai idea <topic>\n┃ ├╼⟡ .ai name <topic>\n┃ ├╼⟡ .ai quiz <topic>\n┃ ├╼⟡ .ai test <topic>\n┃ ├╼⟡ .ai tutor <topic>\n┃\n┃ *🖼️ IMAGE PROMPT (text only)*\n┃ ├╼⟡ .ai imagine <prompt> - Describe image\n┃ └╼⟡ .ai image <prompt> - Describe image\n┗━━━━━━━━━━━━━━━━━❍\n┃ ⚠️ .ai imagine NO generate real image - only write prompt for image generator\n┗━━━━━━━━━━━━━━━━━❍`;
+    const sub = resolveSub(args[0]);
+    const text = args.slice(1).join(" ").trim();
 
-    if (sub === "list" || sub === "help") return reply(list);
-    if (!text && !["pickup", "joke2"].includes(sub)) return reply(`Usage: .ai ${sub} <your text>\n\n${list}`);
-    if (!getKey()) return reply("❌ No GROQ key.\n1. Go to console.groq.com\n2. Create API key\n3. Put in .env: GROQ_API_KEY=gsk_...\n4. Restart bot\n⚠️ Never paste key inside file - use .env only.");
+    if (sub === "list" || sub === "help" || sub === "menu") return reply(LIST);
+
+    const cmd = COMMANDS[sub];
+    if (!cmd) return reply(`❌ Unknown AI command.\n${LIST}`);
+    if (cmd.needText !== false && !text) return reply(`Usage: .ai ${sub} <your text>\n\n${LIST}`);
+    if (!getKey()) {
+      return reply(
+        "❌ No GROQ key.\n" +
+        "1. Go to console.groq.com\n" +
+        "2. Create API key\n" +
+        "3. Put in .env: GROQ_API_KEY=gsk_...\n" +
+        "4. Restart bot\n" +
+        "⚠️ Never paste key inside file - use .env only."
+      );
+    }
 
     try {
       await reply("⏳ Thinking...");
-      let prompt = "", system = undefined;
-      if (["ai", "gpt", "chat", "ask"].includes(sub)) prompt = text;
-      else if (sub === "explain") prompt = `Explain this in simple way, step by step: ${text}`;
-      else if (sub === "story") prompt = `Write a short interesting story about: ${text}. Max 300 words.`;
-      else if (sub === "poem") prompt = `Write a beautiful short poem about: ${text}`;
-      else if (sub === "essay") prompt = `Write a short school essay about: ${text}. Simple English, 250 words.`;
-      else if (sub === "caption") prompt = `Give 5 cool WhatsApp / Instagram captions for: ${text}. With emojis and hashtags.`;
-      else if (sub === "letter") prompt = `Write a formal / friendly letter about: ${text}`;
-      else if (sub === "email") prompt = `Write a professional email about: ${text}`;
-      else if (sub === "cv") prompt = `Write a short CV / bio for a person named: ${text}. For WhatsApp bot user.`;
-      else if (sub === "business") prompt = `Give a business plan idea for: ${text}. In Nigeria, low budget, step by step.`;
-      else if (sub === "code") { prompt = `Write code for: ${text}. Give only code + short explanation.`; system = "You are a coding expert. Reply with clean code."; }
-      else if (sub === "debug") { prompt = `Find bug and fix this code:\n${text}`; system = "You are a coding expert."; }
-      else if (sub === "summarize") prompt = `Summarize this in short bullet points:\n${text}`;
-      else if (sub === "translate2") prompt = `Translate this to English, Pidgin, and Yoruba if possible:\n${text}`;
-      else if (sub === "roast2") prompt = `Roast this person playfully, funny, NO slur, NO hate, NO insult about body/race/family: ${text}. Keep it funny and light.`;
-      else if (sub === "pickup") prompt = `Give 5 funny sweet pickup lines. Clean, no dirty.`;
-      else if (sub === "song2") prompt = `Write short song lyrics about: ${text}. Catchy chorus.`;
-      else if (sub === "rap") prompt = `Write a short funny rap about: ${text}. 8 bars.`;
-      else if (sub === "joke2") prompt = `Tell one funny clean joke.`;
-      else if (sub === "advice") prompt = `Give good practical advice about: ${text}. Short, real, helpful.`;
-      else if (sub === "idea") prompt = `Give 10 creative ideas for: ${text}`;
-      else if (sub === "name") prompt = `Give 10 cool names for: ${text}`;
-      else if (sub === "quiz") prompt = `Make a 5 question quiz about: ${text}. With answers at end.`;
-      else if (sub === "test") prompt = `Make a 5 question test about: ${text}. With answers.`;
-      else if (sub === "tutor") prompt = `Teach me like a teacher, step by step, simple: ${text}`;
-      else if (sub === "imagine" || sub === "image") prompt = `Describe an image in detail for AI image generator: ${text}. No real image, only description.`;
-      else return reply(`❌ Unknown AI.\n${list}`);
+      const out = await groq(cmd.prompt(text), cmd.system);
 
-      const out = await groq(prompt, system);
-      if (sub === "imagine" || sub === "image") return reply(`🖼️ *IMAGE PROMPT (text only)*\n\n${out}\n\n⚠️ Copy this prompt to an image generator to get real image.`);
+      if (sub === "imagine" || sub === "image") {
+        return reply(`🖼️ *IMAGE PROMPT (text only)*\n\n${out}\n\n⚠️ Copy this prompt to an image generator to get real image.`);
+      }
       return reply(`🤖 *FACELESS X AI*\n\n${out}`);
     } catch (e) {
       console.log("[GROQ ERROR]", e.response?.data || e.message);
@@ -101,5 +243,5 @@ module.exports = {
       if (e.message === "NO_GROQ_KEY") return reply("❌ No GROQ key in .env");
       return reply(`❌ Groq error: ${e.response?.data?.error?.message || e.message}\nCheck your GROQ_API_KEY in .env`);
     }
-  }
+  },
 };
