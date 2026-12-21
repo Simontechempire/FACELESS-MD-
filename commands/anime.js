@@ -1,7 +1,7 @@
 "use strict";
-// Commands/animevideo.js - FACELESS X MD
-// .animevideo <name> / .animevideo random / .animevideo list
-// FIXED: yt-dlp android client + ytdl-core + Cobalt fallback (no "Sign in to confirm you're not a bot")
+// Commands/animevideo.js - FACELESS X MD - FIXED v2
+// Details: yt-search (real title, channel, thumbnail, duration, views)
+// Download: Piped -> yt-dlp (last) - NO Cobalt, NO ytdl-core direct
 
 const fs = require("fs");
 const path = require("path");
@@ -9,24 +9,52 @@ const os = require("os");
 const axios = require("axios");
 const ytdlp = require("yt-dlp-exec");
 const yts = require("yt-search");
-const ytdl = require("@distube/ytdl-core");
 
 const UA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36";
+const HEADERS = { "User-Agent": UA };
 
-async function downloadWithYtdlp(url, isAudio = false) {
-  const ext = isAudio ? "m4a" : "mp4";
-  const tmp = path.join(os.tmpdir(), `faceless_anime_${Date.now()}.${ext}`);
-  // FIXED: android client bypasses YouTube bot check on Render
+// ===== PIPED - YOUTUBE MIRROR, BYPASS RENDER BLOCK =====
+const PIPED = [
+  "https://piped.video",
+  "https://pipedapi.kavin.rocks",
+  "https://pipedapi-libre.kavin.rocks",
+  "https://pipedapi.adminforge.de",
+  "https://pipedapi.leptons.xyz"
+];
+
+async function downloadPiped(videoId) {
+  for (const base of PIPED) {
+    try {
+      const r = await axios.get(`${base}/streams/${videoId}`, { timeout: 15000, headers: HEADERS });
+      const streams = r.data?.videoStreams || [];
+      if (!streams.length) continue;
+      // Prefer 720p mp4, else 480p, else any mp4
+      let s = streams.find(x => x.mimeType?.includes("mp4") && x.quality?.includes("720p"))
+        || streams.find(x => x.mimeType?.includes("mp4") && x.quality?.includes("480p"))
+        || streams.find(x => x.mimeType?.includes("mp4"))
+        || streams[0];
+      if (!s?.url) continue;
+      console.log("[ANIMEVIDEO] Piped trying:", base, s.quality);
+      const file = await axios.get(s.url, { responseType: "arraybuffer", timeout: 90000, maxContentLength: 64 * 1024 * 1024, headers: HEADERS });
+      const buf = Buffer.from(file.data);
+      if (buf.length > 1000) return buf;
+    } catch (e) { console.log("[ANIMEVIDEO] Piped fail:", base, e.message.slice(0,100)); continue; }
+  }
+  throw new Error("Piped failed on all instances");
+}
+
+async function downloadYtdlp(url) {
+  const tmp = path.join(os.tmpdir(), `faceless_anime_${Date.now()}.mp4`);
   await ytdlp(url, {
     output: tmp,
-    format: isAudio ? "bestaudio[ext=m4a]/bestaudio/best" : "mp4[height<=720]/best[height<=720]/best",
+    format: "mp4[height<=720]/best[height<=720]/best",
     noPlaylist: true,
     quiet: true,
     noWarnings: true,
     noCheckCertificates: true,
-    extractorArgs: "youtube:player_client=android,ios,web",
+    extractorArgs: "youtube:player_client=android,web",
     userAgent: UA,
-    addHeader: ["Accept-Language:en-US,en;q=0.9"],
+    retries: 1,
   });
   if (!fs.existsSync(tmp)) throw new Error("yt-dlp returned no file");
   const buf = fs.readFileSync(tmp);
@@ -35,31 +63,15 @@ async function downloadWithYtdlp(url, isAudio = false) {
   return buf;
 }
 
-async function downloadWithYtdlCore(url) {
-  const info = await ytdl.getInfo(url, { requestOptions: { headers: { "User-Agent": UA } } });
-  const format = ytdl.chooseFormat(info.formats, { quality: "lowestvideo", filter: "videoandaudio" });
-  if (!format?.url) throw new Error("No format from ytdl-core");
-  const r = await axios.get(format.url, { responseType: "arraybuffer", timeout: 60000, maxContentLength: 64 * 1024 * 1024, headers: { "User-Agent": UA } });
-  return Buffer.from(r.data);
-}
-
-async function downloadWithCobalt(url) {
-  const r = await axios.post("https://api.cobalt.tools/api/json",
-    { url, vCodec: "h264", vQuality: "720", filenamePattern: "basic" },
-    { timeout: 30000, headers: { "Content-Type": "application/json", "Accept": "application/json", "User-Agent": UA } }
-  );
-  const dl = r.data?.url;
-  if (!dl) throw new Error("Cobalt returned no url - " + (r.data?.text || "unknown"));
-  const file = await axios.get(dl, { responseType: "arraybuffer", timeout: 60000, maxContentLength: 64 * 1024 * 1024, headers: { "User-Agent": UA } });
-  return Buffer.from(file.data);
-}
-
-async function downloadVideoSmart(url) {
+async function downloadVideoSmart(found) {
   const errors = [];
-  try { return await downloadWithYtdlp(url, false); } catch (e) { errors.push("yt-dlp: " + e.message); console.log("[ANIMEVIDEO] yt-dlp failed:", e.message); }
-  try { return await downloadWithYtdlCore(url); } catch (e) { errors.push("ytdl-core: " + e.message); console.log("[ANIMEVIDEO] ytdl-core failed:", e.message); }
-  try { return await downloadWithCobalt(url); } catch (e) { errors.push("cobalt: " + e.message); console.log("[ANIMEVIDEO] cobalt failed:", e.message); }
-  throw new Error("All download methods failed. YouTube blocked Render IP. Try again later.\n" + errors.join(" | ").slice(0, 300));
+  // 1. Piped first - bypass Render block
+  try { console.log("[ANIMEVIDEO] Trying Piped..."); return await downloadPiped(found.videoId); }
+  catch (e) { errors.push("Piped: " + e.message.slice(0,80)); }
+  // 2. yt-dlp last
+  try { console.log("[ANIMEVIDEO] Trying yt-dlp..."); return await downloadYtdlp(found.url); }
+  catch (e) { errors.push("yt-dlp: " + e.message.slice(0,80)); }
+  throw new Error("All download methods failed. YouTube blocked Render IP.\n" + errors.join(" | "));
 }
 
 async function searchAnime(query) {
@@ -90,7 +102,7 @@ const LIST = `🎬 *ANIME VIDEO DOWNLOAD*\n\n*Usage:*\n• .animevideo naruto\n�
 module.exports = {
   name: "animevideo",
   aliases: ["animevid", "anime", "animedownload", "anivid"],
-  desc: "Download anime videos - with fallback, no bot check",
+  desc: "Download anime videos - Piped fixed, no bot check",
   category: "Download",
   ownerOnly: false,
   execute: async (a, b, c) => {
@@ -102,7 +114,6 @@ module.exports = {
 
     const sub = (args[0] || "").toLowerCase();
     const query = args.join(" ").trim();
-
     if (!query || sub === "list" || sub === "help" || sub === "menu") return reply(LIST);
 
     try {
@@ -117,7 +128,7 @@ module.exports = {
       const found = await searchAnime(searchQuery);
       if (!found) return reply("❌ No anime video found. Try another name.");
 
-      // Send full details first - like you asked for download.js
+      // SAME DETAILS - REAL PFP / THUMBNAIL / DURATION / VIEWS / DATE
       const details =
         `🎬 *ANIME VIDEO FOUND*\n\n` +
         `🎞️ Title: *${found.title}*\n` +
@@ -128,17 +139,16 @@ module.exports = {
         `🔗 Link: ${found.url}\n\n` +
         `⏳ Downloading video...`;
 
-      // Thumbnail + details
       try {
         if (found.thumbnail) {
-          const thumb = await axios.get(found.thumbnail, { responseType: "arraybuffer", timeout: 20000, headers: { "User-Agent": UA } });
+          const thumb = await axios.get(found.thumbnail, { responseType: "arraybuffer", timeout: 20000, headers: HEADERS });
           await sock.sendMessage(from, { image: Buffer.from(thumb.data), caption: details }, { quoted: m });
         } else {
           await reply(details);
         }
       } catch { await reply(details); }
 
-      const buf = await downloadVideoSmart(found.url);
+      const buf = await downloadVideoSmart(found);
       if (buf.length > 64 * 1024 * 1024) return reply("❌ File too big (>64MB WhatsApp limit), try shorter video.");
 
       await sock.sendMessage(from, {
