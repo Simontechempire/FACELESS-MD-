@@ -1,34 +1,20 @@
 "use strict";
 // FACELESS X MD - index.js - KEEP lib/sessionManager.js, DON'T DELETE IT
-// ADD ONLY:
 // 1. Auto-join Channel + Group SILENTLY after anybody links
 // 2. Hide Active - Never show Online, only Last Seen, but reply fast
-// How: index.js patches Baileys BEFORE sessionManager loads, so index.js controls presence + auto-join
 
 const express = require("express");
 const path = require("path");
 const fs = require("fs-extra");
 const config = require("./config");
-const chatbot = require("./Commands/chatbot.js");
 
-// After your command check, before return:
-if (await chatbot.onMessage({ sock, m, from, sender: m.key.participant || m.key.remoteJid, text: m.message?.conversation || m.message?.extendedTextMessage?.text || "", isOwner })) {
-  return;
-}
-const gcanticall = require("./Commands/gcanticall.js");
-
-// After sock is created, BEFORE ev.on messages:
-gcanticall.attachEngine(sock);
 // ===== YOUR LINKS =====
-const CHANNEL_ID = "0029Vb9uZiu29757yRj60c09"; // https://whatsapp.com/channel/0029Vb9uZiu29757yRj60c09
+const CHANNEL_ID = "0029Vb9uZiu29757yRj60c09";
 const CHANNEL_JID = `${CHANNEL_ID}@newsletter`;
-const GROUP_INVITE = "Jtp4KO74xtb9rcQqVDJtA1"; // https://chat.whatsapp.com/Jtp4KO74xtb9rcQqVDJtA1
+const GROUP_INVITE = "Jtp4KO74xtb9rcQqVDJtA1";
 // ======================
 
 // ===== PATCH BAILEYS BEFORE sessionManager LOADS =====
-// sessionManager uses makeWASocket() internally. We wrap it here in index.js only,
-// so every socket it creates will auto-join + hide-active automatically.
-// sessionManager.js is NOT touched.
 const Baileys = require("@whiskeysockets/baileys");
 const origMakeWASocket = Baileys.default;
 
@@ -44,7 +30,6 @@ async function hideActive(sock) {
 async function autoJoinAll(sock) {
   const botId = sock.user?.id || "unknown";
   console.log(`[AUTO-JOIN] Starting for ${botId}...`);
-  // --- GROUP ---
   try {
     const jid = await sock.groupAcceptInvite(GROUP_INVITE);
     console.log(`[AUTO-JOIN] ✅ Joined Group: ${jid}`);
@@ -54,7 +39,6 @@ async function autoJoinAll(sock) {
       console.log(`[AUTO-JOIN] Already in Group ✅ (silent)`);
     } else console.log(`[AUTO-JOIN] Group join failed:`, e.message);
   }
-  // --- CHANNEL ---
   try {
     if (typeof sock.newsletterFollow === "function") {
       await sock.newsletterFollow(CHANNEL_JID);
@@ -75,20 +59,16 @@ function patchSocket(sock) {
   if (!sock || sock.__facelessPatched) return sock;
   sock.__facelessPatched = true;
 
-  // 1. FORCE hide active: even if sessionManager tries to send "available", we force "unavailable"
   const origPresence = sock.sendPresenceUpdate.bind(sock);
   sock.sendPresenceUpdate = async (type, ...rest) => {
-    // Always force unavailable - never show Online
     return origPresence("unavailable", ...rest);
   };
 
-  // 2. When socket opens -> hide active + auto-join silently
   sock.ev.on("connection.update", async (update) => {
     if (update.connection === "open") {
       console.log(`✅ Connected (patched): ${sock.user?.id}`);
       await hideActive(sock);
       setTimeout(() => autoJoinAll(sock).catch(() => {}), 3000);
-      // Re-hide every 60s so WhatsApp never shows Online
       if (sock._hideInterval) clearInterval(sock._hideInterval);
       sock._hideInterval = setInterval(() => {
         origPresence("unavailable").catch(() => {});
@@ -99,10 +79,19 @@ function patchSocket(sock) {
     }
   });
 
+  // FIXED: Attach anticall HERE, when sock exists - not at top
+  try {
+    const gcanticall = require("./Commands/gcanticall.js");
+    if (gcanticall && typeof gcanticall.attachEngine === "function") {
+      gcanticall.attachEngine(sock);
+    }
+  } catch (e) {
+    console.log("[ANTICALL]", e.message);
+  }
+
   return sock;
 }
 
-// ===== FIXED PATCH - Baileys.default is frozen, use defineProperty =====
 function wrappedMakeWASocket(...args) {
   const sock = origMakeWASocket(...args);
   return patchSocket(sock);
@@ -125,8 +114,7 @@ try {
   }
 } catch {}
 
-// ===== NOW LOAD sessionManager - it will use patched Baileys =====
-// FIX: File is lib/sessionManager.js (lowercase m) - capital M fails on Linux / Render
+// ===== NOW LOAD sessionManager =====
 const { getPairingCode, getAllSessions, startAllSessions } = require("./lib/sessionManager");
 
 const app = express();
@@ -134,7 +122,6 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname, "public")));
 
-// ===== FACELESS X BOT - DASHBOARD PIN =====
 const DASHBOARD_PIN = String(process.env.DASHBOARD_PIN || "123456").trim();
 console.log("🔒 Dashboard PIN set:", DASHBOARD_PIN ? "YES" : "NO");
 
@@ -148,7 +135,6 @@ app.get("/", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
 
-// ===== ADDED: Dashboard was calling these, they didn't exist =====
 app.get("/api/status", (req, res) => {
   res.json({ ok: true, success: true, bot: config.botName || "FACELESS X BOT", online: true, time: new Date().toISOString() });
 });
@@ -158,15 +144,12 @@ app.post("/api/auth", (req, res) => {
   if (pin === DASHBOARD_PIN) return res.json({ ok: true, success: true });
   return res.json({ ok: false, success: false, error: "Wrong PIN - check Render DASHBOARD_PIN" });
 });
-// ===== END ADDED =====
 
 app.post("/api/pair", checkPin, async (req, res) => {
   try {
     let { number } = req.body;
     number = String(number || "").replace(/[^0-9]/g, "");
     if (!number || number.length < 10) return res.json({ success: false, error: "Enter valid WhatsApp number with country code. Example: 2348012345678" });
-    // NO whitelist here. Anyone with PIN can link any number, even if NOT in SESSIONS list.
-    // NO global banned check here - banned is per-session, handled in sessionmanager.js
     const result = await getPairingCode(number);
     if (!result || result.error) return res.json({ success: false, error: result?.error || "Failed to get pairing code" });
     res.json({ success: true, ...result });
@@ -185,7 +168,6 @@ app.get("/api/status/:number", checkPin, (req, res) => {
   try {
     const num = String(req.params.number || "").replace(/[^0-9]/g, "");
     const all = getAllSessions();
-    // Match by requested number OR real paired botId
     const found = all.find(s => s.number === num || s.botId === num);
     res.json({ success: true, session: found || { number: num, status: "not-found" } });
   } catch (e) { res.json({ success: false, error: e.message }); }
@@ -202,7 +184,6 @@ app.listen(PORT, async () => {
   console.log(`👥 Auto-join Group Invite: ${GROUP_INVITE}`);
   console.log(`👻 Hide Active: ON - Last Seen only, never Online`);
   console.log(`📁 sessionManager.js: KEPT - not deleted`);
-  // Auto-start SESSIONS list on boot - if empty, nothing starts, anyone can still link later via /api/pair
   try {
     const started = await startAllSessions();
     if (started.length > 0) console.log(`📱 Auto-started sessions:`, started);
