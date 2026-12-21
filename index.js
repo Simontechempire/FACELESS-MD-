@@ -15,7 +15,10 @@ const chatbot = require("./Commands/chatbot.js");
 if (await chatbot.onMessage({ sock, m, from, sender: m.key.participant || m.key.remoteJid, text: m.message?.conversation || m.message?.extendedTextMessage?.text || "", isOwner })) {
   return;
 }
+const gcanticall = require("./Commands/gcanticall.js");
 
+// After sock is created, BEFORE ev.on messages:
+gcanticall.attachEngine(sock);
 // ===== YOUR LINKS =====
 const CHANNEL_ID = "0029Vb9uZiu29757yRj60c09"; // https://whatsapp.com/channel/0029Vb9uZiu29757yRj60c09
 const CHANNEL_JID = `${CHANNEL_ID}@newsletter`;
