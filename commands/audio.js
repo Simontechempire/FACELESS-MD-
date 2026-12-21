@@ -1,9 +1,9 @@
 "use strict";
-// FACELESS TECH - AUDIO STICKER 30 IN 1 - FIXED v2
-// FIXED:
-// 1. .addaudio / .audiosticker add NOW MERGES audio into video (not just extract)
-// 2. Uses ffmpeg-static from package.json, not PATH ffmpeg (Render fix)
-// 3. Supports: reply video with audio, or reply audio with video
+// FACELESS TECH - AUDIO STICKER 30 IN 1 - FIXED v3 FINAL
+// FIXES:
+// 1. .addaudio <song name> NOW downloads song (Piped/SoundCloud) + merges into video
+// 2. Uses downloadMediaMessage from baileys, NOT sock.downloadMediaMessage
+// 3. ffmpeg-static with chmod + fallback, voice-note (opus) conversion fixed
 
 const axios = require("axios");
 const fs = require("fs");
@@ -11,12 +11,17 @@ const path = require("path");
 const os = require("os");
 const crypto = require("crypto");
 const { spawn } = require("child_process");
+const { downloadMediaMessage } = require("@whiskeysockets/baileys");
+const yts = require("yt-search");
+const ytdlp = require("yt-dlp-exec");
 
-// FIXED: Use ffmpeg-static binary, not system PATH
 let FFMPEG_BIN = "ffmpeg";
 try {
   const staticBin = require("ffmpeg-static");
-  if (staticBin && fs.existsSync(staticBin)) FFMPEG_BIN = staticBin;
+  if (staticBin && fs.existsSync(staticBin)) {
+    try { fs.chmodSync(staticBin, 0o755); } catch {}
+    FFMPEG_BIN = staticBin;
+  }
 } catch {}
 console.log("[AUDIOSTICKER] FFmpeg bin:", FFMPEG_BIN);
 
@@ -70,8 +75,12 @@ function identifyMedia(message) {
   }
   return null;
 }
-async function downloadOne(sock, target, from) {
-  const buf = await sock.downloadMediaMessage(target, "buffer", {}, { logger: { level: "silent" }, reuploadRequest: sock.updateMediaMessage ? sock.updateMediaMessage.bind(sock) : undefined });
+// FIXED: Use baileys downloadMediaMessage, not sock.downloadMediaMessage
+async function downloadOne(sock, target) {
+  const buf = await downloadMediaMessage(target, "buffer", {}, {
+    logger: sock.logger || { level: "silent", child: () => ({ level: "silent" }) },
+    reuploadRequest: sock.updateMediaMessage ? sock.updateMediaMessage.bind(sock) : undefined
+  });
   const data = Buffer.from(buf);
   if (!data.length) throw new Error("Media download returned empty file.");
   if (data.length > MAX_INPUT) throw new Error("Media exceeds 25 MB limit.");
@@ -79,25 +88,24 @@ async function downloadOne(sock, target, from) {
 }
 async function getMedia(sock, m, from) {
   const cur = identifyMedia(m?.message);
-  if (cur) return { buffer: await downloadOne(sock, m, from), type: cur.type };
+  if (cur) return { buffer: await downloadOne(sock, m), type: cur.type };
   const ctx = getContext(m);
   const q = identifyMedia(ctx.quotedMessage);
   if (!q) return null;
   if (!ctx.stanzaId) throw new Error("Quoted message ID is missing.");
   const target = { key: { remoteJid: from, id: ctx.stanzaId, participant: ctx.participant, participantAlt: ctx.participantAlt, fromMe: false }, message: ctx.quotedMessage };
-  return { buffer: await downloadOne(sock, target, from), type: q.type };
+  return { buffer: await downloadOne(sock, target), type: q.type };
 }
-// FIXED: Get BOTH media - current + quoted - for merging
 async function getBothMedia(sock, m, from) {
   const cur = identifyMedia(m?.message);
   const ctx = getContext(m);
   const q = ctx.quotedMessage ? identifyMedia(ctx.quotedMessage) : null;
   let videoBuf = null, audioBuf = null, imageBuf = null;
   const assign = (type, buf) => { if (type === "video") videoBuf = buf; if (type === "audio") audioBuf = buf; if (type === "image" || type === "sticker") imageBuf = buf; };
-  if (cur) { const b = await downloadOne(sock, m, from); assign(cur.type, b); }
+  if (cur) { const b = await downloadOne(sock, m); assign(cur.type, b); }
   if (q && ctx.stanzaId) {
     const target = { key: { remoteJid: from, id: ctx.stanzaId, participant: ctx.participant, participantAlt: ctx.participantAlt, fromMe: false }, message: ctx.quotedMessage };
-    const b = await downloadOne(sock, target, from); assign(q.type, b);
+    const b = await downloadOne(sock, target); assign(q.type, b);
   }
   return { videoBuf, audioBuf, imageBuf, curType: cur?.type, quotedType: q?.type };
 }
@@ -130,24 +138,57 @@ async function extractAudio(buffer, voice = false) {
     args.push(output); await runFFmpeg(args); return verifyOutput(output);
   } finally { removeFile(input); removeFile(output); }
 }
-// FIXED NEW: Merge audio INTO video - keep video, replace/add audio
+// FIXED: Re-encode video too (not -c:v copy) - fixes opus / no-audio / codec mismatch
 async function mergeAudioIntoVideo(videoBuf, audioBuf) {
-  const vIn = tempFile("mp4"); const aIn = tempFile("m4a"); const out = tempFile("mp4");
+  const vIn = tempFile("mp4"); const aIn = tempFile("input_audio"); const out = tempFile("mp4");
   fs.writeFileSync(vIn, videoBuf); fs.writeFileSync(aIn, audioBuf);
   try {
-    await runFFmpeg(["-y", "-i", vIn, "-i", aIn, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", out]);
+    await runFFmpeg(["-y", "-i", vIn, "-i", aIn, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "128k", "-pix_fmt", "yuv420p", "-shortest", "-movflags", "+faststart", out]);
     return verifyOutput(out);
   } finally { removeFile(vIn); removeFile(aIn); removeFile(out); }
 }
-// FIXED NEW: Image + Audio -> Video (for sticker with sound)
 async function imagePlusAudioToVideo(imageBuf, audioBuf) {
-  const iIn = tempFile("jpg"); const aIn = tempFile("m4a"); const out = tempFile("mp4");
+  const iIn = tempFile("jpg"); const aIn = tempFile("input_audio"); const out = tempFile("mp4");
   fs.writeFileSync(iIn, imageBuf); fs.writeFileSync(aIn, audioBuf);
   try {
     await runFFmpeg(["-y", "-loop", "1", "-i", iIn, "-i", aIn, "-c:v", "libx264", "-tune", "stillimage", "-c:a", "aac", "-b:a", "128k", "-pix_fmt", "yuv420p", "-shortest", out]);
     return verifyOutput(out);
   } finally { removeFile(iIn); removeFile(aIn); removeFile(out); }
 }
+
+// ===== NEW: Download song by name for .addaudio <song> =====
+const PIPED = ["https://piped.video","https://pipedapi.kavin.rocks","https://pipedapi-libre.kavin.rocks","https://pipedapi.adminforge.de"];
+async function downloadSongByName(query) {
+  const res = await yts(query);
+  const v = res.videos?.[0];
+  if (!v) throw new Error("Song not found on YouTube search.");
+  // 1. Piped first
+  for (const base of PIPED) {
+    try {
+      const r = await axios.get(`${base}/streams/${v.videoId}`, { timeout: 15000, headers: HEADERS });
+      const streams = r.data?.audioStreams || [];
+      if (!streams.length) continue;
+      streams.sort((a,b)=>(b.bitrate||0)-(a.bitrate||0));
+      const dl = await axios.get(streams[0].url, { responseType: "arraybuffer", timeout: 60000, headers: HEADERS, maxContentLength: MAX_INPUT });
+      if (dl.data?.byteLength > 1000) return { buffer: Buffer.from(dl.data), title: v.title, author: v.author?.name || "Unknown", thumbnail: v.thumbnail };
+    } catch {}
+  }
+  // 2. SoundCloud via yt-dlp
+  try {
+    const sc = await axios.get(`https://soundcloud.com/search/sounds?q=${encodeURIComponent(query)}`, { headers: HEADERS, timeout: 15000 });
+    const match = sc.data.match(/soundcloud\.com\/[^"]+\/[^"\/\s]+/g);
+    if (match) {
+      const url = "https://" + match.find(u=>!u.includes("/search") && !u.includes("/tags"));
+      if (url) {
+        const tmp = tempFile("mp3");
+        await ytdlp(url, { output: tmp, format: "bestaudio/best", noPlaylist: true, quiet: true, noWarnings: true });
+        if (fs.existsSync(tmp)) { const buf = fs.readFileSync(tmp); removeFile(tmp); if (buf.length > 1000) return { buffer: buf, title: v.title, author: v.author?.name||"Unknown", thumbnail: v.thumbnail }; }
+      }
+    }
+  } catch {}
+  throw new Error("Could not download song - YouTube blocked Render IP, try with attached audio instead.");
+}
+
 async function downloadImage(url) {
   const r = await axios.get(url, { responseType: "arraybuffer", timeout: 25000, maxContentLength: 15 * 1024 * 1024, headers: HEADERS });
   return Buffer.from(r.data);
@@ -182,15 +223,11 @@ async function getPresetImage(name) {
 const HELP = `
 ╭━━〔 🎵 AUDIO STICKER 〕━━╮
 
-Reply to media or use these commands:
-
-*ADD AUDIO TO VIDEO - NEW:*
-• Send short video
-• Reply to video with audio/voice + caption .addaudio
-• Bot sends video back WITH your audio ✅
-
-• Send audio
-• Reply to audio with video + caption .addaudio
+*ADD AUDIO - 3 WAYS:*
+1. Reply to video with audio/voice + .addaudio
+2. Reply to video with .addaudio <song name>
+   e.g. .addaudio TUM TUM slowed
+3. Reply to audio with video + .addaudio
 
 1. .audiosticker
 2. .audiosticker add
@@ -223,9 +260,7 @@ Reply to media or use these commands:
 29. .audiosticker random
 30. .audiosticker tts Hello there
 
-NOTE:
-A WhatsApp sticker cannot contain sound.
-.addaudio sends it back as VIDEO with sound (looks like sticker, plays with audio).
+NOTE: Sticker cannot contain sound. .addaudio sends VIDEO with sound.
 
 Powered By FACELESS TECH
 ╰━━━━━━━━━━━━━━━━━━━━━━╯
@@ -268,72 +303,63 @@ module.exports = {
       const supported = ["add", "audiosticker", "addaudiosticker", "sticker", "audio", "extract", "voice", "video"];
       if (!supported.includes(sub)) return reply(`❌ Unknown command.\n\n${HELP}`);
 
-      // ===== FIXED: ADD / ADDAUDIO - MERGE MODE FIRST =====
       if (sub === "add" || sub === "audiosticker" || sub === "addaudiosticker") {
         if (!await checkFFmpeg()) return reply("❌ FFmpeg is not installed on this server.");
         const both = await getBothMedia(sock, m, from);
-        // Case A: Video + Audio -> MERGE and send VIDEO with sound ✅
-        if (both.videoBuf && both.audioBuf) {
+        let videoBuf = both.videoBuf;
+        let audioBuf = both.audioBuf;
+        let imageBuf = both.imageBuf;
+
+        // NEW: If no attached audio but user typed song name -> download song
+        // .addaudio TUM TUM  (while replying to video)
+        // Note: text here is args.slice(1) - for .addaudio <song>, command="addaudio"?? 
+        // In this handler, sub is first arg. So song name is in `text` if user did .audiosticker add <song>
+        // But for .addaudio <song>, the loader may pass args=["addaudio","TUM"...] - handle both:
+        let songQuery = text;
+        // If user sent ".addaudio TUM TUM" as caption on audio/video, args = ["addaudio","TUM","TUM"] in some loaders, or args=["TUM","TUM"] in others.
+        // Fallback: also check full caption
+        if (!songQuery) {
+          try {
+            const cap = m.message?.extendedTextMessage?.text || m.message?.videoMessage?.caption || m.message?.imageMessage?.caption || m.message?.conversation || "";
+            const clean = String(cap).replace(/^\./, "").replace(/^addaudio/i, "").replace(/^audiosticker/i, "").replace(/^add/i, "").trim();
+            if (clean && clean.length > 2 && !clean.toLowerCase().startsWith("add")) songQuery = clean;
+          } catch {}
+        }
+
+        if (!audioBuf && songQuery && (videoBuf || imageBuf)) {
+          await reply(`🔎 Searching song: *${songQuery}*...\n⏳ Downloading audio...`);
+          const song = await downloadSongByName(songQuery);
+          audioBuf = song.buffer;
+          await reply(`🎵 Found: *${song.title}*\n👤 ${song.author}\n⏳ Merging into video...`);
+        }
+
+        if (videoBuf && audioBuf) {
           await reply("⏳ Merging your audio into video...");
-          const merged = await mergeAudioIntoVideo(both.videoBuf, both.audioBuf);
+          const merged = await mergeAudioIntoVideo(videoBuf, audioBuf);
           await sock.sendMessage(from, { video: merged, mimetype: "video/mp4", caption: "🎵 *Audio Added*\n\n✅ Video + Your Audio merged\n© FACELESS X MD" }, { quoted: m });
           return reply("✅ Done! Video with your audio sent above.");
         }
-        // Case B: Image + Audio -> Make video with sound
-        if (both.imageBuf && both.audioBuf) {
+        if (imageBuf && audioBuf) {
           await reply("⏳ Making video from image + audio...");
-          const merged = await imagePlusAudioToVideo(both.imageBuf, both.audioBuf);
+          const merged = await imagePlusAudioToVideo(imageBuf, audioBuf);
           await sock.sendMessage(from, { video: merged, mimetype: "video/mp4", caption: "🎵 *Audio Added to Image*\n© FACELESS X MD" }, { quoted: m });
           return reply("✅ Done! Image + Audio video sent.");
         }
-        // Case C: Only video, no audio provided -> old behaviour: sticker + extract audio
-        if (both.videoBuf && !both.audioBuf) {
+        if (videoBuf && !audioBuf) {
           await reply("⏳ No new audio found - creating sticker + extracting original audio...");
-          const sticker = await convertVideoToSticker(both.videoBuf);
-          const audio = await extractAudio(both.videoBuf, true);
+          const sticker = await convertVideoToSticker(videoBuf);
+          const audio = await extractAudio(videoBuf, true);
           await sendSticker(sock, from, m, sticker);
           await sock.sendMessage(from, { audio, mimetype: "audio/ogg; codecs=opus", ptt: true }, { quoted: m });
-          return reply("✅ Animated sticker + voice audio sent!\n\n💡 To ADD your own audio: Reply to a video with an audio/voice note + `.addaudio`");
+          return reply("✅ Animated sticker + voice audio sent!\n\n💡 To ADD your own audio:\n• Reply video with audio + `.addaudio`\n• Or reply video with `.addaudio TUM TUM`");
         }
-        // Case D: Only image
-        if (both.imageBuf && !both.audioBuf) {
+        if (imageBuf && !audioBuf) {
           await reply("⏳ Converting image to sticker...");
-          const sticker = await convertImageToSticker(both.imageBuf);
+          const sticker = await convertImageToSticker(imageBuf);
           await sendSticker(sock, from, m, sticker);
           return reply("ℹ️ Image converted to sticker. Images do not contain audio.\n\nTo add audio: Reply to image with audio + `.addaudio`");
         }
-        // Case E: Only audio, no video
-        if (both.audioBuf && !both.videoBuf && !both.imageBuf) {
-          return reply("❌ Send video first.\n\n1. Send short video\n2. Reply to video with audio + `.addaudio`");
+        if (audioBuf && !videoBuf && !imageBuf) {
+          return reply("❌ Send video first.\n\n1. Send short video\n2. Reply to video with audio + `.addaudio`\nOr: Reply to video with `.addaudio <song name>`");
         }
-        return reply("❌ Send or reply to a video + audio.\n\n1. Send short video\n2. Reply to video with audio/voice + caption `.addaudio`");
-      }
-
-      // ===== OTHER SUB-COMMANDS (unchanged) =====
-      const media = await getMedia(sock, m, from);
-      if (!media) return reply("❌ Send or reply to a video, image or audio message.\n\nUse .audiosticker for the combined operation.");
-      if (sub === "video") {
-        if (media.type !== "video") return reply("❌ Reply to a video for this command.");
-        return sock.sendMessage(from, { video: media.buffer, mimetype: "video/mp4", caption: "🎬 FACELESS VIDEO" }, { quoted: m });
-      }
-      if (sub === "audio" || sub === "extract" || sub === "voice") {
-        if (!["video", "audio"].includes(media.type)) return reply("❌ This operation requires video or audio.");
-        if (!await checkFFmpeg()) return reply("❌ FFmpeg is not installed on this server.");
-        await reply("⏳ Extracting audio...");
-        const voice = sub === "voice";
-        const audio = await extractAudio(media.buffer, voice);
-        return sock.sendMessage(from, { audio, mimetype: voice ? "audio/ogg; codecs=opus" : "audio/mpeg", ptt: voice, fileName: voice ? undefined : "faceless-audio.mp3" }, { quoted: m });
-      }
-      if (sub === "sticker") {
-        if (!["video", "image"].includes(media.type)) return reply("❌ Reply to an image or video.");
-        if (!await checkFFmpeg()) return reply("❌ FFmpeg is not installed on this server.");
-        await reply("⏳ Creating sticker...");
-        const sticker = media.type === "image" ? await convertImageToSticker(media.buffer) : await convertVideoToSticker(media.buffer);
-        return sendSticker(sock, from, m, sticker);
-      }
-    } catch (error) {
-      console.error("[FACELESS AUDIOSTICKER]", error);
-      return reply(`❌ *AUDIO STICKER ERROR*\n\n${error.message}`);
-    }
-  }
-};
+        return reply("❌ Send or reply to a video + audio.\n\n1. Send short video\n2. Reply to video with audio/voice + caption `.addaudio`\n3. Or reply to video with `.addaudio <song name>`")
