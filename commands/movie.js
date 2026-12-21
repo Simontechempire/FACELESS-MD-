@@ -1,97 +1,119 @@
 "use strict";
-// Commands/movie.js - FACELESS X MD
-// .movie <movie name> - Search YouTube + send full details + download movie/trailer
-// .movie search <name> - search only, no download
-// Fallback: yt-dlp android -> ytdl-core -> Cobalt
+// ============================================================
+// Commands/movie.js - FACELESS X MD - ONE FILE - FIXED v2 FINAL
+// .movie <name> = details + trailer video (YouTube)
+// .movie search <name> = details only, no download
+// Download: Piped muxed (video+audio) -> yt-dlp LAST. No Cobalt, no ytdl-core.
+// Details: OMDB (year, rating, genre, plot, cast) + YouTube (duration, views)
+// ============================================================
 
 const axios = require("axios");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
+const { spawn } = require("child_process");
 const ytdlp = require("yt-dlp-exec");
-const ytdl = require("@distube/ytdl-core");
 const yts = require("yt-search");
 
 const MAX_FILE = 64 * 1024 * 1024;
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36";
+const HEADERS = { "User-Agent": UA };
+
+let FFMPEG = "ffmpeg";
+try { const s = require("ffmpeg-static"); if (s && fs.existsSync(s)) { try { fs.chmodSync(s, 0o755); } catch {} FFMPEG = s; } } catch {}
+function runFFmpeg(args) {
+  return new Promise((res, rej) => {
+    const c = spawn(FFMPEG, args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    const timer = setTimeout(() => { c.kill("SIGKILL"); rej(new Error("FFmpeg timeout")); }, 90000);
+    c.stderr.on("data", d => { err += d.toString(); if (err.length > 8000) err = err.slice(-8000); });
+    c.on("error", e => { clearTimeout(timer); rej(e); });
+    c.on("close", code => { clearTimeout(timer); code === 0 ? res(true) : rej(new Error(err.slice(-500) || `FFmpeg ${code}`)); });
+  });
+}
 
 function safeName(v) { return String(v || "movie").replace(/[<>:"/\\|?*\x00-\x1F]/g, "_").replace(/\s+/g, " ").trim().slice(0, 90) || "movie"; }
-function duration(s) {
-  if (!Number.isFinite(Number(s))) return "UNKNOWN";
-  const n = Math.floor(Number(s));
-  const h = Math.floor(n / 3600);
-  const m = Math.floor((n % 3600) / 60);
-  const sec = n % 60;
-  return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
+function duration(v) {
+  if (typeof v === "string") return v;
+  if (typeof v === "number") {
+    const n = Math.floor(v); const h = Math.floor(n / 3600), m = Math.floor((n % 3600) / 60), s = n % 60;
+    return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+  }
+  if (v?.timestamp) return v.timestamp;
+  if (Number.isFinite(Number(v?.seconds))) return duration(Number(v.seconds));
+  return "UNKNOWN";
 }
 async function getThumb(url) {
   if (!url) return null;
   try {
-    const r = await axios.get(url, { responseType: "arraybuffer", timeout: 15000, headers: { "User-Agent": UA } });
+    const r = await axios.get(url, { responseType: "arraybuffer", timeout: 15000, headers: HEADERS });
     if (!r.headers["content-type"]?.startsWith("image/")) return null;
     return Buffer.from(r.data);
   } catch { return null; }
 }
 
-// 1. yt-dlp with android client - bypasses bot check
-async function dlYtdlp(url) {
+// ---------------- OMDB - Real movie details ----------------
+async function getOMDB(query) {
+  try {
+    const r = await axios.get(`https://www.omdbapi.com/?t=${encodeURIComponent(query)}&apikey=trilogy`, { timeout: 10000, headers: HEADERS });
+    if (r.data && r.data.Response === "True") return r.data;
+  } catch {}
+  return null;
+}
+
+// ---------------- PIPED MUXED - Video + Audio, with sound ----------------
+const PIPED = ["https://piped.video", "https://pipedapi.kavin.rocks", "https://pipedapi-libre.kavin.rocks", "https://pipedapi.adminforge.de", "https://pipedapi.leptons.xyz"];
+async function fetchBuffer(url) {
+  const r = await axios.get(url, { responseType: "arraybuffer", timeout: 90000, maxContentLength: MAX_FILE, headers: HEADERS });
+  return Buffer.from(r.data);
+}
+async function downloadPipedMuxed(videoId) {
+  let lastErr = null;
+  for (const base of PIPED) {
+    const tmp = os.tmpdir();
+    const vP = path.join(tmp, `mov_v_${Date.now()}.mp4`);
+    const aP = path.join(tmp, `mov_a_${Date.now()}.m4a`);
+    const oP = path.join(tmp, `mov_o_${Date.now()}.mp4`);
+    try {
+      const r = await axios.get(`${base}/streams/${videoId}`, { timeout: 15000, headers: HEADERS });
+      const vStreams = r.data?.videoStreams || [];
+      const aStreams = r.data?.audioStreams || [];
+      if (!vStreams.length || !aStreams.length) continue;
+      let vs = vStreams.find(x => x.mimeType?.includes("mp4") && x.quality?.includes("720p")) || vStreams.find(x => x.mimeType?.includes("mp4") && x.quality?.includes("480p")) || vStreams.find(x => x.mimeType?.includes("mp4")) || vStreams[0];
+      aStreams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+      const as = aStreams[0];
+      fs.writeFileSync(vP, await fetchBuffer(vs.url));
+      fs.writeFileSync(aP, await fetchBuffer(as.url));
+      await runFFmpeg(["-y", "-i", vP, "-i", aP, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-shortest", "-movflags", "+faststart", oP]);
+      const out = fs.readFileSync(oP);
+      if (out.length > 1000) return out;
+    } catch (e) { lastErr = e; console.log("[MOVIE Piped Fail]", base, e.message.slice(0, 80)); }
+    finally { for (const p of [vP, aP, oP]) { try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch {} } }
+  }
+  throw new Error("Piped failed: " + (lastErr?.message || "").slice(0, 80));
+}
+async function downloadYtdlpLast(url) {
   const tmp = path.join(os.tmpdir(), `faceless_movie_${Date.now()}.mp4`);
   await ytdlp(url, {
-    output: tmp,
-    format: "mp4[height<=720]/best[height<=720]/best",
-    noPlaylist: true, quiet: true, noWarnings: true,
-    noCheckCertificates: true,
+    output: tmp, format: "mp4[height<=720]/best[height<=720]/best",
+    noPlaylist: true, quiet: true, noWarnings: true, noCheckCertificates: true,
     extractorArgs: "youtube:player_client=android,web",
-    addHeader: ["User-Agent:com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip"],
   });
   if (!fs.existsSync(tmp)) throw new Error("yt-dlp no file");
-  const buf = fs.readFileSync(tmp);
-  try { fs.unlinkSync(tmp); } catch {}
+  const buf = fs.readFileSync(tmp); try { fs.unlinkSync(tmp); } catch {}
   if (buf.length < 1000) throw new Error("yt-dlp empty");
-  if (buf.length > MAX_FILE) throw new Error("File > 64MB - WhatsApp limit, try shorter movie/trailer");
+  if (buf.length > MAX_FILE) throw new Error("File > 64MB - WhatsApp limit, try shorter trailer");
   return buf;
 }
-
-// 2. ytdl-core fallback
-async function dlYtdl(url) {
-  const info = await ytdl.getInfo(url, { requestOptions: { headers: { "User-Agent": UA } } });
-  const format = ytdl.chooseFormat(info.formats, { quality: "lowestvideo", filter: "videoandaudio" });
-  if (!format?.url) throw new Error("ytdl no format");
-  const r = await axios.get(format.url, { responseType: "arraybuffer", timeout: 60000, headers: { "User-Agent": UA }, maxContentLength: MAX_FILE });
-  const buf = Buffer.from(r.data);
-  if (buf.length < 1000) throw new Error("ytdl empty");
-  return buf;
-}
-
-// 3. Cobalt fallback
-async function dlCobalt(url) {
-  const r = await axios.post("https://api.cobalt.tools/api/json", { url, videoQuality: "720", filenamePattern: "basic" }, { timeout: 30000, headers: { Accept: "application/json", "Content-Type": "application/json" } });
-  const dlUrl = r.data?.url;
-  if (!dlUrl) throw new Error("Cobalt no url");
-  const f = await axios.get(dlUrl, { responseType: "arraybuffer", timeout: 60000, headers: { "User-Agent": UA }, maxContentLength: MAX_FILE });
-  const buf = Buffer.from(f.data);
-  if (buf.length < 1000) throw new Error("Cobalt empty");
-  return buf;
-}
-
-async function downloadMovie(url) {
-  const tries = [
-    ["yt-dlp android", dlYtdlp],
-    ["ytdl-core", dlYtdl],
-    ["Cobalt", dlCobalt],
-  ];
-  let lastErr = null;
-  for (const [name, fn] of tries) {
-    try { console.log(`[MOVIE] Trying ${name}...`); return await fn(url); }
-    catch (e) { console.log(`[MOVIE] ${name} failed:`, e.message); lastErr = e; }
-  }
-  throw lastErr || new Error("All download methods failed");
+async function downloadMovie(found) {
+  try { return await downloadPipedMuxed(found.videoId); } catch (e) { console.log("[MOVIE] Piped failed, trying yt-dlp:", e.message); }
+  return await downloadYtdlpLast(found.url);
 }
 
 module.exports = {
   name: "movie",
   aliases: ["movies", "film", "films", "trailer"],
-  desc: "Search + download YouTube movies / trailers",
+  desc: "Search + download movie trailer / video - Piped fixed",
   category: "Download",
   ownerOnly: false,
   execute: async (a, b, c) => {
@@ -110,40 +132,48 @@ module.exports = {
         `.movie <movie name>\n` +
         `.movie search <movie name> - details only\n` +
         `.movie Avengers\n` +
-        `.movie John Wick 4 full movie\n\n` +
-        `Bot go send full details + thumbnail + video.`
+        `.movie John Wick 4\n\n` +
+        `Bot go send full details + poster + trailer video.`
       );
     }
 
     try {
       await reply(`🔎 Searching movie: *${query}*...`);
-      const res = await yts(`${query} full movie trailer`);
+
+      // Real movie details from OMDB + YouTube trailer
+      const [omdb, res] = await Promise.all([
+        getOMDB(query),
+        yts(`${query} official trailer`)
+      ]);
       const v = res.videos?.[0];
-      if (!v) return reply(`❌ No movie found for *${query}*`);
+      if (!v && !omdb) return reply(`❌ No movie found for *${query}*`);
 
-      const caption =
-        `🎬 *MOVIE FOUND*\n\n` +
-        `📌 Title: *${v.title}*\n` +
-        `👤 Channel: *${v.author?.name || "Unknown"}*\n` +
-        `⏱️ Duration: *${duration(v.duration?.seconds || v.duration)}*\n` +
-        `👁️ Views: *${Number(v.views || 0).toLocaleString()}*\n` +
-        `📅 Uploaded: *${v.ago || "Unknown"}*\n` +
-        `🔗 Link: ${v.url}\n\n` +
-        `⏳ Downloading video...`;
+      let caption = `🎬 *MOVIE FOUND*\n\n`;
+      if (omdb) {
+        caption += `📌 Title: *${omdb.Title}*\n📅 Year: *${omdb.Year}*\n⭐ Rating: *${omdb.imdbRating || "N/A"} / 10*\n🎭 Genre: *${omdb.Genre || "N/A"}*\n⏱️ Runtime: *${omdb.Runtime || "N/A"}*\n👤 Director: *${omdb.Director || "N/A"}*\n🎭 Cast: *${omdb.Actors || "N/A"}*\n📝 Plot: ${omdb.Plot || "N/A"}\n\n`;
+      } else if (v) {
+        caption += `📌 Title: *${v.title}*\n👤 Channel: *${v.author?.name || "Unknown"}*\n`;
+      }
+      if (v) {
+        caption += `🎥 *TRAILER*\n⏱️ Duration: *${duration(v.duration)}*\n👁️ Views: *${Number(v.views || 0).toLocaleString()}*\n📅 Uploaded: *${v.ago || "Unknown"}*\n🔗 Link: ${v.url}\n\n⏳ Downloading trailer video...`;
+      }
 
-      const thumb = await getThumb(v.thumbnail);
-      if (thumb) await sock.sendMessage(from, { image: thumb, caption }, { quoted: m });
+      // Poster first (OMDB poster), else YouTube thumbnail
+      let poster = null;
+      if (omdb?.Poster && omdb.Poster !== "N/A") poster = await getThumb(omdb.Poster);
+      if (!poster && v?.thumbnail) poster = await getThumb(v.thumbnail);
+      if (poster) await sock.sendMessage(from, { image: poster, caption }, { quoted: m });
       else await sock.sendMessage(from, { text: caption }, { quoted: m });
 
-      // If search only, stop here
       if (sub === "search") return;
+      if (!v) return reply("⚠️ No trailer found on YouTube for this movie.");
 
-      const buf = await downloadMovie(v.url);
+      const buf = await downloadMovie(v);
       await sock.sendMessage(from, {
         video: buf,
         mimetype: "video/mp4",
-        caption: `🎬 *${v.title}*\n👤 ${v.author?.name || "Unknown"}\n⏱️ ${duration(v.duration?.seconds || v.duration)}\n\n© FACELESS X MD`,
-        fileName: `${safeName(v.title)}.mp4`,
+        caption: `🎬 *${omdb?.Title || v.title}*\n👤 ${v.author?.name || "Unknown"} | ⏱️ ${duration(v.duration)}\n\n© FACELESS X MD`,
+        fileName: `${safeName(omdb?.Title || v.title)}.mp4`,
       }, { quoted: m });
 
     } catch (e) {
