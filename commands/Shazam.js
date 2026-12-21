@@ -1,7 +1,8 @@
 "use strict";
-// FACELESS X MD - SHAZAM FIXED v3 - YouTube Bot-Check Bypass
-// Download: yt-dlp (android) -> ytdl-core -> Cobalt API
-// Sends full details: title, artist, thumbnail, duration, views
+// FACELESS X MD - SHAZAM FIXED v4 - RENDER IP BLOCK FIX
+// Details: yt-search (real title, artist, thumbnail, duration, views)
+// Download: Piped -> SoundCloud -> Deezer -> yt-dlp (last)
+// No Cobalt - Cobalt endpoint don change, e dey return 404
 
 const axios = require("axios");
 const fs = require("fs");
@@ -53,7 +54,6 @@ function getMediaType(msg){
   if(msg.stickerMessage) return "sticker";
   return null;
 }
-
 async function getMedia(sock,m,from){
   const cur = getMessageContent(m?.message);
   const curType = getMediaType(cur);
@@ -72,7 +72,6 @@ async function getMedia(sock,m,from){
   if(data.length > MAX_MEDIA_SIZE) throw new Error("Media too large. Max 25 MB - send shorter clip.");
   return { buffer:data, type };
 }
-
 async function fetchJSON(url, timeout=25000){
   const r = await axios.get(url, { timeout, headers:HEADERS, maxContentLength:10*1024*1024 });
   return r.data;
@@ -81,7 +80,6 @@ async function fetchBuffer(url, timeout=60000){
   const r = await axios.get(url, { responseType:"arraybuffer", timeout, headers:HEADERS, maxContentLength:85*1024*1024 });
   return Buffer.from(r.data);
 }
-
 async function uploadCatbox(buffer, filename){
   if(typeof FormData==="undefined" || typeof Blob==="undefined") throw new Error("Node 20+ required");
   const form = new FormData();
@@ -93,7 +91,6 @@ async function uploadCatbox(buffer, filename){
   if(!/^https:\/\/files\.catbox\.moe\//i.test(result)) throw new Error("Catbox did not return valid URL");
   return result;
 }
-
 function extractSong(data){
   if(!data) return null;
   const cands = [data, data.result, data.data, data.track, data.song, data.result?.track, data.data?.track, data.data?.result, data.result?.data].filter(Boolean);
@@ -108,7 +105,6 @@ function extractSong(data){
   }
   return null;
 }
-
 async function recognizeSong(mediaUrl){
   const providers = [
     { name:"Vreden", url:`https://api.vreden.my.id/api/shazam?url=${encodeURIComponent(mediaUrl)}` },
@@ -126,7 +122,6 @@ async function recognizeSong(mediaUrl){
   }
   return null;
 }
-
 async function searchVideo(query){
   const res = await yts(query);
   const v = res.videos?.[0];
@@ -134,26 +129,66 @@ async function searchVideo(query){
   return { title:v.title, author:v.author?.name||"Unknown", url:v.url, videoId:v.videoId, thumbnail:v.thumbnail, duration:v.timestamp||fmtDuration(v.seconds), seconds:v.seconds, views: fmtViews(v.views), viewsRaw:v.views, ago:v.ago };
 }
 
-// ===== FIXED DOWNLOAD - 3 LAYERS =====
-// Layer 1: yt-dlp with android client (bypasses bot check)
-// Layer 2: @distube/ytdl-core
-// Layer 3: Cobalt API
-async function downloadWithYtdlp(url, isAudio){
+// ===== NEW DOWNLOAD - FIXED FOR RENDER =====
+const PIPED = ["https://piped.video","https://pipedapi.kavin.rocks","https://pipedapi-libre.kavin.rocks","https://pipedapi.adminforge.de"];
+
+async function downloadPiped(videoId, isAudio){
+  for(const base of PIPED){
+    try{
+      const r = await axios.get(`${base}/streams/${videoId}`, { timeout:15000, headers:HEADERS });
+      if(isAudio){
+        const streams = r.data?.audioStreams||[];
+        if(!streams.length) continue;
+        streams.sort((a,b)=>(b.bitrate||0)-(a.bitrate||0));
+        const buf = await fetchBuffer(streams[0].url, 90000);
+        if(buf.length>1000) return buf;
+      } else {
+        const streams = r.data?.videoStreams||[];
+        // Find 720p mp4 with audio, or fallback to adaptive + audio merge not needed - use videoStreams with audio
+        let s = streams.find(x=>x.mimeType?.includes("mp4") && x.quality?.includes("720p")) || streams.find(x=>x.mimeType?.includes("mp4"));
+        if(!s) continue;
+        const buf = await fetchBuffer(s.url, 90000);
+        if(buf.length>1000 && buf.length < 64*1024*1024) return buf;
+      }
+    }catch(e){ console.log("[SHAZAM PIPED FAIL]", base, e.message.slice(0,100)); continue; }
+  }
+  throw new Error("Piped failed");
+}
+
+async function downloadSoundCloud(query){
+  try{
+    const r = await axios.get(`https://soundcloud.com/search/sounds?q=${encodeURIComponent(query)}`, { headers:HEADERS, timeout:15000 });
+    const match = r.data.match(/soundcloud\.com\/[^"]+\/[^"\/\s]+/g);
+    if(!match) throw new Error("No SoundCloud result");
+    const url = "https://" + match.find(u=>!u.includes("/search") && !u.includes("/tags"));
+    if(!url) throw new Error("No SC url");
+    const tmp = path.join(os.tmpdir(), `faceless_sc_${Date.now()}.mp3`);
+    await ytdlp(url, { output: tmp, format:"bestaudio/best", noPlaylist:true, quiet:true, noWarnings:true });
+    if(!fs.existsSync(tmp)) throw new Error("SC no file");
+    const buf = fs.readFileSync(tmp); try{fs.unlinkSync(tmp);}catch{}
+    if(!buf.length) throw new Error("SC empty");
+    return buf;
+  }catch(e){ throw new Error("SoundCloud: "+e.message); }
+}
+
+async function downloadDeezer(query){
+  const r = await axios.get(`https://api.deezer.com/search?q=${encodeURIComponent(query)}`, { timeout:15000 });
+  const track = r.data?.data?.[0];
+  if(!track?.preview) throw new Error("No Deezer preview");
+  const buf = await fetchBuffer(track.preview, 30000);
+  if(!buf.length) throw new Error("Deezer empty");
+  return buf;
+}
+
+async function downloadYtdlp(url, isAudio){
   const tmp = path.join(os.tmpdir(), `faceless_shazam_${Date.now()}_${Math.random().toString(36).slice(2)}.${isAudio?"m4a":"mp4"}`);
-  // FIXED: android client + impersonate + no check cert - bypasses "Sign in to confirm you're not a bot"
   await ytdlp(url, {
     output: tmp,
     format: isAudio ? "bestaudio[ext=m4a]/bestaudio/best" : "mp4[height<=720]/best[height<=720]/best",
-    noPlaylist: true,
-    quiet: true,
-    noWarnings: true,
-    noCheckCertificates: true,
-    // KEY: Use android + web clients, not default web only
+    noPlaylist: true, quiet: true, noWarnings: true, noCheckCertificates: true,
     extractorArgs: "youtube:player_client=android,web",
     userAgent: "com.google.android.youtube/19.09.37 (Linux; U; Android 11; en_US)",
-    addHeader: ["referer:https://www.youtube.com/", "origin:https://www.youtube.com"],
-    retries: 2,
-    fragmentRetries: 2,
+    retries: 1,
   });
   if(!fs.existsSync(tmp)) throw new Error("yt-dlp returned no file");
   const buf = fs.readFileSync(tmp);
@@ -161,75 +196,31 @@ async function downloadWithYtdlp(url, isAudio){
   return buf;
 }
 
-async function downloadWithYtdlCore(url, isAudio){
-  // Lazy require so bot still starts even if package missing
-  let ytdl;
-  try{ ytdl = require("@distube/ytdl-core"); }catch{ ytdl = require("ytdl-core"); }
-  const chunks = [];
-  const stream = ytdl(url, {
-    filter: isAudio ? "audioonly" : "videoandaudio",
-    quality: isAudio ? "highestaudio" : "highest",
-    highWaterMark: 1 << 25,
-    // Android client options - bypasses bot check
-    requestOptions: { headers: { "User-Agent": "com.google.android.youtube/19.09.37 (Linux; U; Android 11; en_US)" } }
-  });
-  for await (const c of stream) chunks.push(c);
-  const buf = Buffer.concat(chunks);
-  if(!buf.length) throw new Error("ytdl-core returned empty");
-  return buf;
-}
-
-async function downloadWithCobalt(url, isAudio){
-  // Cobalt API - downloads from YouTube server-side, no bot check on Render IP
-  const res = await axios.post("https://api.cobalt.tools/api/json", {
-    url,
-    vCodec: "h264",
-    vQuality: "720",
-    aFormat: isAudio ? "mp3" : "mp4",
-    isAudioOnly: !!isAudio,
-    isNoTTWatermark: true,
-    dubLang: false,
-    disableMetadata: false,
-  }, { timeout: 60000, headers: { "Accept":"application/json", "Content-Type":"application/json" } });
-  const data = res.data;
-  if(data?.status === "error") throw new Error(data?.text || "Cobalt error");
-  const dlUrl = data?.url;
-  if(!dlUrl) throw new Error("Cobalt returned no URL");
-  const buf = await fetchBuffer(dlUrl, 90000);
-  if(!buf.length) throw new Error("Cobalt download empty");
-  return buf;
-}
-
-async function downloadSmart(url, isAudio){
-  const errors = [];
-  // 1. yt-dlp android
-  try{
-    console.log(`[DOWNLOAD] Trying yt-dlp android (${isAudio?"audio":"video"})...`);
-    return await downloadWithYtdlp(url, isAudio);
-  }catch(e){ console.log("[DOWNLOAD] yt-dlp failed:", e.message.slice(0,200)); errors.push("yt-dlp: "+e.message.slice(0,120)); }
-  // 2. ytdl-core
-  try{
-    console.log(`[DOWNLOAD] Trying ytdl-core...`);
-    return await downloadWithYtdlCore(url, isAudio);
-  }catch(e){ console.log("[DOWNLOAD] ytdl-core failed:", e.message.slice(0,200)); errors.push("ytdl-core: "+e.message.slice(0,120)); }
-  // 3. Cobalt
-  try{
-    console.log(`[DOWNLOAD] Trying Cobalt...`);
-    return await downloadWithCobalt(url, isAudio);
-  }catch(e){ console.log("[DOWNLOAD] Cobalt failed:", e.message.slice(0,200)); errors.push("Cobalt: "+e.message.slice(0,120)); }
+async function downloadSmart(found, isAudio){
+  const query = `${found.title} ${found.author}`;
+  const errors=[];
+  // AUDIO ORDER: Piped -> SoundCloud -> yt-dlp -> Deezer (30s preview last)
+  // VIDEO ORDER: Piped -> yt-dlp
+  if(isAudio){
+    try{ console.log("[SHAZAM DL] Piped audio..."); return await downloadPiped(found.videoId, true); }catch(e){ errors.push("Piped: "+e.message.slice(0,80)); }
+    try{ console.log("[SHAZAM DL] SoundCloud..."); return await downloadSoundCloud(query); }catch(e){ errors.push("SoundCloud: "+e.message.slice(0,80)); }
+    try{ console.log("[SHAZAM DL] yt-dlp..."); return await downloadYtdlp(found.url, true); }catch(e){ errors.push("yt-dlp: "+e.message.slice(0,80)); }
+    try{ console.log("[SHAZAM DL] Deezer..."); return await downloadDeezer(query); }catch(e){ errors.push("Deezer: "+e.message.slice(0,80)); }
+  } else {
+    try{ console.log("[SHAZAM DL] Piped video..."); return await downloadPiped(found.videoId, false); }catch(e){ errors.push("Piped: "+e.message.slice(0,80)); }
+    try{ console.log("[SHAZAM DL] yt-dlp video..."); return await downloadYtdlp(found.url, false); }catch(e){ errors.push("yt-dlp: "+e.message.slice(0,80)); }
+  }
   throw new Error(errors.join(" | "));
 }
 
 async function sendSong(sock, from, m, song){
   const fullName = `${song.title} ${song.artist}`.trim();
-  // 1. Send FULL DETAILS first - even if download fails, user sees details
   const found = await searchVideo(fullName);
   if(!found){
     await sock.sendMessage(from, { text:`🎵 *SONG IDENTIFIED*\n\n🎶 Title: *${song.title}*\n👤 Artist: *${song.artist||"Unknown"}*\n${song.album?`💿 Album: *${song.album}*\n`:""}${song.url?`🔗 Shazam: ${song.url}\n`:""}` }, {quoted:m});
     return sock.sendMessage(from, { text:"⚠️ Song identified, but no downloadable video found." }, {quoted:m});
   }
-
-  // 2. Full details with thumbnail
+  // SAME DETAILS FORMAT - REAL PFP / THUMBNAIL / DURATION / VIEWS
   const details = `🎵 *SONG IDENTIFIED*\n\n` +
     `🎶 Title: *${found.title}*\n` +
     `👤 Artist / Channel: *${found.author}*\n` +
@@ -238,7 +229,6 @@ async function sendSong(sock, from, m, song){
     `📅 Uploaded: *${found.ago||"Unknown"}*\n` +
     `🔗 Link: ${found.url}\n\n` +
     `⏳ Downloading Audio + Video...`;
-
   try{
     if(found.thumbnail){
       const thumb = await fetchBuffer(found.thumbnail, 30000);
@@ -246,21 +236,18 @@ async function sendSong(sock, from, m, song){
     } else {
       await sock.sendMessage(from, { text: details }, {quoted:m});
     }
-  }catch{
-    await sock.sendMessage(from, { text: details }, {quoted:m});
-  }
+  }catch{ await sock.sendMessage(from, { text: details }, {quoted:m}); }
 
-  // 3. Download Audio + Video with fallback
   let audioSent=false, videoSent=false, lastErr="";
   try{
-    const audio = await downloadSmart(found.url, true);
+    const audio = await downloadSmart(found, true);
     if(audio.length>1000){
       await sock.sendMessage(from, { audio, mimetype:"audio/mp4", fileName:`${cleanName(song.title)}.m4a` }, {quoted:m});
       audioSent=true;
     }
   }catch(e){ lastErr = e.message; console.log("[SHAZAM AUDIO]", e.message); }
   try{
-    const video = await downloadSmart(found.url, false);
+    const video = await downloadSmart(found, false);
     if(video.length>1000 && video.length < 64*1024*1024){
       await sock.sendMessage(from, { video, mimetype:"video/mp4", caption:`🎬 *${found.title}*\n👤 ${found.author}\n⏱️ ${found.duration} | 👁️ ${found.views}` }, {quoted:m});
       videoSent=true;
@@ -268,7 +255,7 @@ async function sendSong(sock, from, m, song){
   }catch(e){ lastErr = e.message; console.log("[SHAZAM VIDEO]", e.message); }
 
   if(!audioSent && !videoSent){
-    return sock.sendMessage(from, { text:`⚠️ Song identified, but download failed.\n\n🔗 Try link directly:\n${found.url}\n\nOr try .play ${fullName}` }, {quoted:m});
+    return sock.sendMessage(from, { text:`⚠️ Song identified, but download failed.\n\n🔗 Try link directly:\n${found.url}\n\nOr try .play ${fullName}\n\nError: ${lastErr.slice(0,200)}` }, {quoted:m});
   }
   return sock.sendMessage(from, { text:`✅ *FINISHED*\n\n🎵 ${found.title}\n👤 ${found.author}\n⏱️ ${found.duration} | 👁️ ${found.views}\n\nAudio: ${audioSent?"✅ Sent":"❌ Unavailable"}\nVideo: ${videoSent?"✅ Sent":"❌ Unavailable"}` }, {quoted:m});
 }
@@ -285,20 +272,16 @@ module.exports = {
     else { sock=a; m=b; const ctx=c||{}; args=ctx.args||[]; from=ctx.from||m?.chat||m?.from; reply=ctx.reply||m?.reply; }
     if(!sock||!m||!from) return;
     if(!reply) reply=async(t)=>sock.sendMessage(from,{text:t},{quoted:m});
-
     const query = args.join(" ").trim();
     const message = getMessageContent(m.message);
     const context = getContext(m);
-
     try{
-      // Text search mode
       if(query && !context.quotedMessage && !getMediaType(message)){
         await reply(`🔎 Searching for: ${query}`);
         const found = await searchVideo(query);
         if(!found) return reply("❌ No matching song found.");
         return sendSong(sock,from,m,{ title:found.title, artist:found.author, cover:found.thumbnail });
       }
-      // Audio/video recognition
       const type = getMediaType(message);
       if(type==="sticker") return reply("❌ Stickers no get audio.\n\nReply to audio / voice note / video instead.");
       await reply("🎧 Downloading media for recognition...");
