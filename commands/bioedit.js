@@ -138,3 +138,24 @@ module.exports = {
     // .bioedit 123 Text
     if (/^\d+$/.test(first)) {
       const num = parseInt(first);
+      if (num < 1 || num > 1000) return reply("❌ Number must be 1 to 1000.\nExample: .bioedit 500 Faceless");
+      const text = args.slice(1).join(" ").trim();
+      if (!text) return reply(`📝 *BIO ${num}*\n\nUsage:\n.bioedit ${num} Faceless`);
+      if (text.length > 25) return reply("❌ Max 25 letters for bio name.");
+      const result = bioByNumber(num, text);
+      return reply(`📝 *BIO ${num} / 1000*\n\n${result}\n\nCopy am 👆\nNext: .bioedit ${num + 1} ${text}\n\n🏢 FACELESS TECH`);
+    }
+
+    // .bioedit Faceless -> give 10 bios at once
+    const text = args.join(" ").trim();
+    if (text.length > 25) return reply("❌ Max 25 letters.");
+    let out = `📝 *BIO EDIT - ${text}*\n\nPick 1, copy am:\n\n`;
+    const start = Math.floor(Math.random() * 990) + 1;
+    for (let i = 0; i < 10; i++) {
+      const num = start + i;
+      out += `--- ${num} ---\n${bioByNumber(num, text)}\n\n`;
+    }
+    out += `Want specific one?\n.bioedit 1 ${text}\n.bioedit 500 ${text}\n.bioedit 1000 ${text}\n\nTotal: 1000 unique bios`;
+    return reply(out);
+  }
+};
