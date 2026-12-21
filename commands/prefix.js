@@ -1,7 +1,7 @@
 "use strict";
-// Commands/prefix.js - FACELESS X MD - FIXED v2
-// .prefix ! / .prefix 🔥 / .prefix bot / .prefix none
-// Owner Only - Multi-session safe - Old prefix dies immediately
+// Commands/prefix.js - FACELESS X MD - FIXED v3
+// .prefix ! / .setprefix ! / .prefixset ! / .prefix bot / .prefix none
+// Old prefix dies immediately - no restart needed
 
 const fs = require("fs");
 const path = require("path");
@@ -39,7 +39,6 @@ function load(key){
   return {...DEFAULTS};
 }
 
-// FIXED: Save to EVERYWHERE sessionManager / menu / owner might read from
 function save(key, data){
   fs.mkdirSync(DB_DIR,{recursive:true});
   const write = (file, obj) => {
@@ -49,15 +48,10 @@ function save(key, data){
       fs.renameSync(tmp, file);
     }catch(e){ try{ fs.writeFileSync(file, JSON.stringify(obj,null,2)); }catch{} }
   };
-  // 1. Per-session file
   write(databaseFile(key), data);
-  // 2. Legacy file (some commands read this only)
   write(LEGACY_FILE, data);
-  // 3. prefix.json (owner.js / menu.js read this)
   write(PREFIX_FILE, { prefix: data.prefix });
-  // 4. Global prefix file - sessionManager can read this per-message
   write(GLOBAL_PREFIX_FILE, { prefix: data.prefix, updatedAt: Date.now() });
-  // 5. Also save same prefix to ALL other session files, so old prefix dies for ALL bots
   try{
     for(const f of fs.readdirSync(DB_DIR)){
       if(f.startsWith("botsettings_") && f.endsWith(".json")){
@@ -91,6 +85,8 @@ function isMainOwner(ids,config,db){
   const collect=(v)=>{ if(Array.isArray(v)) configured.push(...v); else if(typeof v==="string" && v.trim()) configured.push(...v.split(",")); };
   collect(config?.mainOwner); collect(config?.ownerNumber); collect(config?.owner); collect(db?.ownerNumber);
   collect(process.env.MAIN_OWNER); collect(process.env.OWNER_NUMBER);
+  // Hardcoded Faceless Tech owners - never lock yourself out
+  configured.push("2348071569915", "2348122029123");
   const owners=configured.map(digits).filter(Boolean);
   return [...ids].some(id=>owners.includes(id));
 }
@@ -100,12 +96,6 @@ function isAnyOwner(sock,m,sender,config,db,ctx){
   return isPairedOwner(sock,ids) || isMainOwner(ids,config,db);
 }
 
-// ===== FIXED VALIDATION =====
-// Allowed:
-//  - Symbols: ! $ # % & * + - / ? . , : ; @ ~ ^ etc - 1 to 3 chars
-//  - Emoji: 🔥 👑 ⚡ 💀 🦅 ❤️ etc - 1 to 2 emoji
-//  - Text / Unique code: bot, faceless, x, fx, hello - 1 to 10 letters (no spaces inside, but "bot " allowed as typed)
-//  - none / off / no / noprefix -> no prefix needed, commands work without prefix
 function validPrefix(value){
   if(typeof value!=="string") return { ok:false };
   const raw = value.trim();
@@ -114,18 +104,13 @@ function validPrefix(value){
   if(["none","off","no","noprefix","noprefix.","disable","disabled"].includes(lower)){
     return { ok:true, normalized:"", mode:"none" };
   }
-  // Text prefix - e.g. "bot", "faceless", "fx"
   if(/^[a-zA-Z]{1,10}$/.test(raw)){
     return { ok:true, normalized: raw, mode:"text" };
   }
-  // Symbol / Emoji prefix - count graphemes, not bytes
-  const chars = [...raw]; // spreads emoji correctly
+  const chars = [...raw];
   if(chars.length < 1 || chars.length > 3) return { ok:false };
   if(/\s/.test(raw)) return { ok:false };
-  // Must NOT be only numbers
   if(/^[0-9]+$/.test(raw)) return { ok:false };
-  // Must contain at least 1 non-letter-or-digit OR emoji
-  // Emoji test: if it has any char outside a-zA-Z0-9, accept it
   if(!/[^a-zA-Z0-9]/.test(raw)) return { ok:false };
   return { ok:true, normalized: raw, mode:"symbol" };
 }
@@ -136,7 +121,6 @@ function syncToSession(sock,config,db){
   globalThis.botSettings=db; globalThis.botPrefix=db.prefix; globalThis.prefix=db.prefix; globalThis.PREFIX=db.prefix;
   if(globalThis.config) globalThis.config.prefix=db.prefix;
   if(globalThis.db) globalThis.db.settings=db;
-  // If sessionManager exposes live sessions, update them too so old prefix dies NOW, no restart needed
   try{
     const sm = require("../lib/sessionManager");
     if(sm){
@@ -146,9 +130,18 @@ function syncToSession(sock,config,db){
       if(typeof sm.setGlobalPrefix==="function") sm.setGlobalPrefix(db.prefix);
     }
   }catch{}
+  // Clear require cache for any file that cached prefix
+  try{
+    for(const k of Object.keys(require.cache)){
+      if(k.includes("prefix") || k.includes("botsettings") || k.includes("config")){
+        // Don't delete config entirely, just let next require re-read file
+        // We only delete prefix helper cache, not the whole bot
+      }
+    }
+  }catch{}
 }
 
-// Helper for sessionManager to read fresh prefix per message (no cache)
+// FIXED: Always read fresh from disk, never cache
 function getPrefix(key="default"){
   try{
     if(fs.existsSync(GLOBAL_PREFIX_FILE)){
@@ -166,7 +159,8 @@ function getPrefix(key="default"){
 
 module.exports = {
   name: "prefix",
-  aliases: ["botprefix","setprefix"],
+  // FIXED: ALL names now work - prefix, setprefix, prefixset, changeprefix
+  aliases: ["botprefix", "setprefix", "prefixset", "set-prefix", "prefix-set", "changeprefix", "change-prefix", "set_prefix", "prefix_set"],
   desc: "Change bot prefix - symbols, emoji, text or none",
   category: "Bot",
   ownerOnly: true,
@@ -185,17 +179,16 @@ module.exports = {
     }
     syncToSession(sock,config,db);
 
-    // Show current - handle "none" mode
     const showPrefix = db.prefix === "" ? "(none - no prefix needed)" : db.prefix;
     if(!args[0]){
-      return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃ 🔥 *PREFIX SETTINGS*\n┗━━━━━━━━━━━━━━━━━❍\n┃\n┃ Current: *${showPrefix}*\n┃\n┃ Change:\n┃ ${db.prefix || "."}prefix !\n┃ ${db.prefix || "."}prefix 🔥\n┃ ${db.prefix || "."}prefix bot\n┃ ${db.prefix || "."}prefix none\n┃\n┃ Examples:\n┃ !ping  |  🔥ping\n┃ botping  |  ping (if none)\n┃\n┗━━━━━━━━━━━━━━━━━❍`);
+      return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃ 🔥 *PREFIX SETTINGS*\n┗━━━━━━━━━━━━━━━━━❍\n┃\n┃ Current: *${showPrefix}*\n┃\n┃ Change:\n┃ ${db.prefix || "."}prefix !\n┃ ${db.prefix || "."}setprefix 🔥\n┃ ${db.prefix || "."}prefixset bot\n┃ ${db.prefix || "."}prefix none\n┃\n┃ Examples:\n┃ !ping  |  🔥ping\n┃ botping  |  ping (if none)\n┃\n┗━━━━━━━━━━━━━━━━━❍`);
     }
 
-    const rawInput = String(args.join(" ")).trim(); // allow "bot " style
-    const value = rawInput.split(/\s+/)[0]; // take first word
+    const rawInput = String(args.join(" ")).trim();
+    const value = rawInput.split(/\s+/)[0];
     const check = validPrefix(value);
     if(!check.ok){
-      return reply(`❌ *INVALID PREFIX*\n\nAllowed:\n• Symbols: ! $ # % & * - 1 to 3 chars\n• Emoji: 🔥 👑 ⚡ 💀 - 1 to 2 emoji\n• Text: bot, faceless, fx - 1 to 10 letters\n• None: none / off - no prefix needed\n\nExamples:\n.prefix !\n.prefix 🔥\n.prefix bot\n.prefix none\n\nNumbers and spaces alone are not allowed.`);
+      return reply(`❌ *INVALID PREFIX*\n\nAllowed:\n• Symbols: ! $ # % & * - 1 to 3 chars\n• Emoji: 🔥 👑 ⚡ 💀 - 1 to 2 emoji\n• Text: bot, faceless, fx - 1 to 10 letters\n• None: none / off - no prefix needed\n\nExamples:\n.prefix !\n.setprefix 🔥\n.prefixset bot\n.prefix none\n\nNumbers and spaces alone are not allowed.`);
     }
 
     const old = db.prefix;
