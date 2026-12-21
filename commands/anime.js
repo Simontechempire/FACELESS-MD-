@@ -1,19 +1,37 @@
 "use strict";
-// Commands/animevideo.js - FACELESS X MD - FIXED v2
+// Commands/animevideo.js - FACELESS X MD - FIXED v3 FINAL
+// FIX: Piped videoStreams have NO audio - must mux video + audio with ffmpeg
 // Details: yt-search (real title, channel, thumbnail, duration, views)
-// Download: Piped -> yt-dlp (last) - NO Cobalt, NO ytdl-core direct
+// Download: Piped Muxed -> yt-dlp
 
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const axios = require("axios");
+const { spawn } = require("child_process");
 const ytdlp = require("yt-dlp-exec");
 const yts = require("yt-search");
 
 const UA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36";
 const HEADERS = { "User-Agent": UA };
 
-// ===== PIPED - YOUTUBE MIRROR, BYPASS RENDER BLOCK =====
+let FFMPEG_BIN = "ffmpeg";
+try {
+  const s = require("ffmpeg-static");
+  if (s && fs.existsSync(s)) { try { fs.chmodSync(s, 0o755); } catch {} FFMPEG_BIN = s; }
+} catch {}
+
+function runFFmpeg(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(FFMPEG_BIN, args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("FFmpeg timeout")); }, 90000);
+    child.stderr.on("data", d => { err += d.toString(); if (err.length > 8000) err = err.slice(-8000); });
+    child.on("error", e => { clearTimeout(timer); reject(e); });
+    child.on("close", code => { clearTimeout(timer); if (code !== 0) reject(new Error(err.slice(-800) || `FFmpeg ${code}`)); else resolve(true); });
+  });
+}
+
 const PIPED = [
   "https://piped.video",
   "https://pipedapi.kavin.rocks",
@@ -22,25 +40,52 @@ const PIPED = [
   "https://pipedapi.leptons.xyz"
 ];
 
-async function downloadPiped(videoId) {
+async function downloadToFile(url, file) {
+  const r = await axios.get(url, { responseType: "arraybuffer", timeout: 90000, maxContentLength: 80 * 1024 * 1024, headers: HEADERS });
+  fs.writeFileSync(file, Buffer.from(r.data));
+  return file;
+}
+
+// FIXED: Download video-only + audio-only, mux with ffmpeg -> video WITH sound
+async function downloadPipedMuxed(videoId) {
+  let lastErr = null;
   for (const base of PIPED) {
+    const tmp = os.tmpdir();
+    const vPath = path.join(tmp, `faceless_av_${Date.now()}_v.mp4`);
+    const aPath = path.join(tmp, `faceless_av_${Date.now()}_a.m4a`);
+    const outPath = path.join(tmp, `faceless_av_${Date.now()}_out.mp4`);
     try {
       const r = await axios.get(`${base}/streams/${videoId}`, { timeout: 15000, headers: HEADERS });
-      const streams = r.data?.videoStreams || [];
-      if (!streams.length) continue;
-      // Prefer 720p mp4, else 480p, else any mp4
-      let s = streams.find(x => x.mimeType?.includes("mp4") && x.quality?.includes("720p"))
-        || streams.find(x => x.mimeType?.includes("mp4") && x.quality?.includes("480p"))
-        || streams.find(x => x.mimeType?.includes("mp4"))
-        || streams[0];
-      if (!s?.url) continue;
-      console.log("[ANIMEVIDEO] Piped trying:", base, s.quality);
-      const file = await axios.get(s.url, { responseType: "arraybuffer", timeout: 90000, maxContentLength: 64 * 1024 * 1024, headers: HEADERS });
-      const buf = Buffer.from(file.data);
+      const vStreams = r.data?.videoStreams || [];
+      const aStreams = r.data?.audioStreams || [];
+      if (!vStreams.length || !aStreams.length) continue;
+
+      // Pick 720p or 480p video-only
+      let vs = vStreams.find(x => x.mimeType?.includes("mp4") && x.quality?.includes("720p"))
+        || vStreams.find(x => x.mimeType?.includes("mp4") && x.quality?.includes("480p"))
+        || vStreams.find(x => x.mimeType?.includes("mp4"))
+        || vStreams[0];
+      // Pick best audio
+      aStreams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+      let as = aStreams[0];
+
+      console.log("[ANIMEVIDEO] Piped:", base, "video:", vs.quality, "audio:", as.bitrate);
+      await downloadToFile(vs.url, vPath);
+      await downloadToFile(as.url, aPath);
+
+      // Mux: copy video, encode audio to AAC - FAST, no re-encode video
+      await runFFmpeg(["-y", "-i", vPath, "-i", aPath, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-shortest", "-movflags", "+faststart", outPath]);
+
+      const buf = fs.readFileSync(outPath);
       if (buf.length > 1000) return buf;
-    } catch (e) { console.log("[ANIMEVIDEO] Piped fail:", base, e.message.slice(0,100)); continue; }
+    } catch (e) {
+      lastErr = e;
+      console.log("[ANIMEVIDEO] Piped fail:", base, e.message.slice(0, 120));
+    } finally {
+      for (const p of [vPath, aPath, outPath]) { try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch {} }
+    }
   }
-  throw new Error("Piped failed on all instances");
+  throw new Error("Piped failed: " + (lastErr?.message || "no stream").slice(0, 100));
 }
 
 async function downloadYtdlp(url) {
@@ -48,13 +93,9 @@ async function downloadYtdlp(url) {
   await ytdlp(url, {
     output: tmp,
     format: "mp4[height<=720]/best[height<=720]/best",
-    noPlaylist: true,
-    quiet: true,
-    noWarnings: true,
-    noCheckCertificates: true,
+    noPlaylist: true, quiet: true, noWarnings: true, noCheckCertificates: true,
     extractorArgs: "youtube:player_client=android,web",
-    userAgent: UA,
-    retries: 1,
+    userAgent: UA, retries: 1,
   });
   if (!fs.existsSync(tmp)) throw new Error("yt-dlp returned no file");
   const buf = fs.readFileSync(tmp);
@@ -65,12 +106,10 @@ async function downloadYtdlp(url) {
 
 async function downloadVideoSmart(found) {
   const errors = [];
-  // 1. Piped first - bypass Render block
-  try { console.log("[ANIMEVIDEO] Trying Piped..."); return await downloadPiped(found.videoId); }
-  catch (e) { errors.push("Piped: " + e.message.slice(0,80)); }
-  // 2. yt-dlp last
+  try { console.log("[ANIMEVIDEO] Trying Piped muxed..."); return await downloadPipedMuxed(found.videoId); }
+  catch (e) { errors.push("Piped: " + e.message.slice(0, 80)); }
   try { console.log("[ANIMEVIDEO] Trying yt-dlp..."); return await downloadYtdlp(found.url); }
-  catch (e) { errors.push("yt-dlp: " + e.message.slice(0,80)); }
+  catch (e) { errors.push("yt-dlp: " + e.message.slice(0, 80)); }
   throw new Error("All download methods failed. YouTube blocked Render IP.\n" + errors.join(" | "));
 }
 
@@ -102,7 +141,7 @@ const LIST = `🎬 *ANIME VIDEO DOWNLOAD*\n\n*Usage:*\n• .animevideo naruto\n�
 module.exports = {
   name: "animevideo",
   aliases: ["animevid", "anime", "animedownload", "anivid"],
-  desc: "Download anime videos - Piped fixed, no bot check",
+  desc: "Download anime videos - Piped muxed with sound",
   category: "Download",
   ownerOnly: false,
   execute: async (a, b, c) => {
@@ -128,7 +167,6 @@ module.exports = {
       const found = await searchAnime(searchQuery);
       if (!found) return reply("❌ No anime video found. Try another name.");
 
-      // SAME DETAILS - REAL PFP / THUMBNAIL / DURATION / VIEWS / DATE
       const details =
         `🎬 *ANIME VIDEO FOUND*\n\n` +
         `🎞️ Title: *${found.title}*\n` +
@@ -137,7 +175,7 @@ module.exports = {
         `👀 Views: *${found.views}*\n` +
         `📅 Posted: ${found.ago || "Unknown"}\n` +
         `🔗 Link: ${found.url}\n\n` +
-        `⏳ Downloading video...`;
+        `⏳ Downloading video with sound...`;
 
       try {
         if (found.thumbnail) {
