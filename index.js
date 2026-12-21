@@ -9,6 +9,12 @@ const express = require("express");
 const path = require("path");
 const fs = require("fs-extra");
 const config = require("./config");
+const chatbot = require("./Commands/chatbot.js");
+
+// After your command check, before return:
+if (await chatbot.onMessage({ sock, m, from, sender: m.key.participant || m.key.remoteJid, text: m.message?.conversation || m.message?.extendedTextMessage?.text || "", isOwner })) {
+  return;
+}
 
 // ===== YOUR LINKS =====
 const CHANNEL_ID = "0029Vb9uZiu29757yRj60c09"; // https://whatsapp.com/channel/0029Vb9uZiu29757yRj60c09
