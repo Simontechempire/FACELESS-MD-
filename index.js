@@ -7,6 +7,7 @@ const express = require("express");
 const path = require("path");
 const fs = require("fs-extra");
 const config = require("./config");
+require("./lib/event.js");
 
 // ===== YOUR LINKS =====
 const CHANNEL_ID = "0029Vb9uZiu29757yRj60c09";
