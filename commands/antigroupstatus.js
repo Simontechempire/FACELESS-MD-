@@ -27,7 +27,7 @@ function save(botId, data) {
 }
 
 function fmt(msg) {
-    return `╭─❏ 「 ANTIGROUPSTATUS」
+    return `╭─❏ 𖥂𖥂「 ANTIGROUPSTATUS」𖥂𖥂
 │ ${msg}
 ╰───────────────
 > ©𝐏𝐨𝐰𝐞𝐫𝐞𝐝 𝐁𝐲 𝐅𝐚𝐜𝐞𝐥𝐞𝐬𝐬`;
