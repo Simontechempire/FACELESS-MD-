@@ -3,8 +3,8 @@
 // FACELESS TECH - 2348071569915 | 2348122029123
 
 module.exports = {
-  name: "owner",
-  aliases: ["owners", "creator", "support", "contact", "helpdesk"],
+  name: "Faceless",
+  aliases: ["creator", "support", "contact", ],
   desc: "Contact owner - Faceless Tech support",
   category: "General",
   ownerOnly: false,
