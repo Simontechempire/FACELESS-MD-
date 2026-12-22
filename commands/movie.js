@@ -1,11 +1,8 @@
 "use strict";
-// ============================================================
-// Commands/movie.js - FACELESS X MD - ONE FILE - FIXED v2 FINAL
-// .movie <name> = details + trailer video (YouTube)
-// .movie search <name> = details only, no download
-// Download: Piped muxed (video+audio) -> yt-dlp LAST. No Cobalt, no ytdl-core.
-// Details: OMDB (year, rating, genre, plot, cast) + YouTube (duration, views)
-// ============================================================
+// Commands/movie.js - FACELESS X MD - MOVIE FIXED v3 - FULL DOWNLOAD
+// FIX: yt-dlp format was wrong (mp4 only = no audio, exit code 1)
+// FIX: extractorArgs must be array, try android -> ios -> tv
+// FIX: Piped try muxed first, then merge
 
 const axios = require("axios");
 const fs = require("fs");
@@ -52,7 +49,6 @@ async function getThumb(url) {
   } catch { return null; }
 }
 
-// ---------------- OMDB - Real movie details ----------------
 async function getOMDB(query) {
   try {
     const r = await axios.get(`https://www.omdbapi.com/?t=${encodeURIComponent(query)}&apikey=trilogy`, { timeout: 10000, headers: HEADERS });
@@ -61,24 +57,37 @@ async function getOMDB(query) {
   return null;
 }
 
-// ---------------- PIPED MUXED - Video + Audio, with sound ----------------
-const PIPED = ["https://piped.video", "https://pipedapi.kavin.rocks", "https://pipedapi-libre.kavin.rocks", "https://pipedapi.adminforge.de", "https://pipedapi.leptons.xyz"];
+const PIPED = ["https://piped.video", "https://pipedapi.kavin.rocks", "https://pipedapi-libre.kavin.rocks", "https://pipedapi.adminforge.de", "https://pipedapi.leptons.xyz", "https://pipedapi.drgns.space"];
 async function fetchBuffer(url) {
   const r = await axios.get(url, { responseType: "arraybuffer", timeout: 90000, maxContentLength: MAX_FILE, headers: HEADERS });
   return Buffer.from(r.data);
 }
+
+// ===== PIPED - Try muxed (with sound) first =====
 async function downloadPipedMuxed(videoId) {
   let lastErr = null;
   for (const base of PIPED) {
     const tmp = os.tmpdir();
-    const vP = path.join(tmp, `mov_v_${Date.now()}.mp4`);
-    const aP = path.join(tmp, `mov_a_${Date.now()}.m4a`);
-    const oP = path.join(tmp, `mov_o_${Date.now()}.mp4`);
+    const vP = path.join(tmp, `mov_v_${Date.now()}_${Math.random().toString(36).slice(2)}.mp4`);
+    const aP = path.join(tmp, `mov_a_${Date.now()}_${Math.random().toString(36).slice(2)}.m4a`);
+    const oP = path.join(tmp, `mov_o_${Date.now()}_${Math.random().toString(36).slice(2)}.mp4`);
     try {
       const r = await axios.get(`${base}/streams/${videoId}`, { timeout: 15000, headers: HEADERS });
       const vStreams = r.data?.videoStreams || [];
       const aStreams = r.data?.audioStreams || [];
-      if (!vStreams.length || !aStreams.length) continue;
+      if (!vStreams.length) continue;
+
+      // 1. MUXED first - already has video+audio, no FFmpeg needed
+      const muxed = vStreams.find(x => x.mimeType?.includes("mp4") && x.videoOnly === false) || vStreams.find(x => !x.videoOnly);
+      if (muxed && muxed.url) {
+        try {
+          const buf = await fetchBuffer(muxed.url);
+          if (buf.length > 10000 && buf.length < MAX_FILE) return buf;
+        } catch {}
+      }
+
+      // 2. Merge video + audio
+      if (!aStreams.length) continue;
       let vs = vStreams.find(x => x.mimeType?.includes("mp4") && x.quality?.includes("720p")) || vStreams.find(x => x.mimeType?.includes("mp4") && x.quality?.includes("480p")) || vStreams.find(x => x.mimeType?.includes("mp4")) || vStreams[0];
       aStreams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
       const as = aStreams[0];
@@ -92,28 +101,57 @@ async function downloadPipedMuxed(videoId) {
   }
   throw new Error("Piped failed: " + (lastErr?.message || "").slice(0, 80));
 }
+
+// ===== FIXED yt-dlp - Correct format + clients =====
 async function downloadYtdlpLast(url) {
-  const tmp = path.join(os.tmpdir(), `faceless_movie_${Date.now()}.mp4`);
-  await ytdlp(url, {
-    output: tmp, format: "mp4[height<=720]/best[height<=720]/best",
-    noPlaylist: true, quiet: true, noWarnings: true, noCheckCertificates: true,
-    extractorArgs: "youtube:player_client=android,web",
-  });
-  if (!fs.existsSync(tmp)) throw new Error("yt-dlp no file");
-  const buf = fs.readFileSync(tmp); try { fs.unlinkSync(tmp); } catch {}
-  if (buf.length < 1000) throw new Error("yt-dlp empty");
-  if (buf.length > MAX_FILE) throw new Error("File > 64MB - WhatsApp limit, try shorter trailer");
-  return buf;
+  const clients = ["android", "ios", "tv"];
+  let lastErr = null;
+  for (const client of clients) {
+    const tmp = path.join(os.tmpdir(), `faceless_movie_${Date.now()}_${client}.mp4`);
+    try {
+      console.log(`[MOVIE yt-dlp] Trying ${client}...`);
+      await ytdlp(url, {
+        output: tmp,
+        // FIXED: bv+ba merge = video + audio, not mp4-only
+        format: "bv*[height<=720]+ba/best[height<=720]/best",
+        mergeOutputFormat: "mp4",
+        remuxVideo: "mp4",
+        recodeVideo: "mp4",
+        noPlaylist: true,
+        quiet: true,
+        noWarnings: true,
+        noCheckCertificates: true,
+        // FIXED: array, one client at a time
+        extractorArgs: [`youtube:player_client=${client}`],
+        addHeader: ["User-Agent:Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"],
+        retries: 2,
+        fragmentRetries: 2,
+      });
+      if (!fs.existsSync(tmp)) throw new Error("yt-dlp no file");
+      const buf = fs.readFileSync(tmp); try { fs.unlinkSync(tmp); } catch {}
+      if (buf.length < 10000) throw new Error("yt-dlp empty");
+      if (buf.length > MAX_FILE) throw new Error("File > 64MB - WhatsApp limit, try shorter trailer");
+      console.log(`[MOVIE yt-dlp] OK via ${client} - ${(buf.length/1024/1024).toFixed(1)}MB`);
+      return buf;
+    } catch (e) {
+      lastErr = e;
+      console.log(`[MOVIE yt-dlp Fail ${client}]`, String(e.message||e).slice(0,200));
+      try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+    }
+  }
+  throw new Error("yt-dlp all clients failed: " + String(lastErr?.message||"").slice(0,200));
 }
+
 async function downloadMovie(found) {
-  try { return await downloadPipedMuxed(found.videoId); } catch (e) { console.log("[MOVIE] Piped failed, trying yt-dlp:", e.message); }
-  return await downloadYtdlpLast(found.url);
+  const errors = [];
+  try { return await downloadPipedMuxed(found.videoId); } catch (e) { errors.push("Piped: "+e.message.slice(0,80)); console.log("[MOVIE] Piped failed, trying yt-dlp"); }
+  try { return await downloadYtdlpLast(found.url); } catch (e) { errors.push("yt-dlp: "+e.message.slice(0,120)); throw new Error(errors.join(" | ")); }
 }
 
 module.exports = {
   name: "movie",
   aliases: ["movies", "film", "films", "trailer"],
-  desc: "Search + download movie trailer / video - Piped fixed",
+  desc: "Search + download movie trailer / video - FIXED v3",
   category: "Download",
   ownerOnly: false,
   execute: async (a, b, c) => {
@@ -139,8 +177,6 @@ module.exports = {
 
     try {
       await reply(`🔎 Searching movie: *${query}*...`);
-
-      // Real movie details from OMDB + YouTube trailer
       const [omdb, res] = await Promise.all([
         getOMDB(query),
         yts(`${query} official trailer`)
@@ -158,7 +194,6 @@ module.exports = {
         caption += `🎥 *TRAILER*\n⏱️ Duration: *${duration(v.duration)}*\n👁️ Views: *${Number(v.views || 0).toLocaleString()}*\n📅 Uploaded: *${v.ago || "Unknown"}*\n🔗 Link: ${v.url}\n\n⏳ Downloading trailer video...`;
       }
 
-      // Poster first (OMDB poster), else YouTube thumbnail
       let poster = null;
       if (omdb?.Poster && omdb.Poster !== "N/A") poster = await getThumb(omdb.Poster);
       if (!poster && v?.thumbnail) poster = await getThumb(v.thumbnail);
@@ -178,7 +213,7 @@ module.exports = {
 
     } catch (e) {
       console.error("[MOVIE]", e);
-      return reply(`❌ *Movie download failed*\n\n${String(e.message || e).slice(0, 300)}\n\nTry:\n.movie search ${query}\nThen .download youtube <link>`);
+      return reply(`❌ *Movie download failed*\n\n${String(e.message || e).slice(0, 300)}\n\nTry:\n.movie search ${query}\nThen .play ${query} trailer`);
     }
   }
 };
