@@ -1,12 +1,12 @@
-// Commands/autorecording.js - .autorecording / .autorecordinggc / .autorecordingdm - 3 Modes
+// Commands/autorecording.js - .autorecording / .autorecordinggc / .autorecordingdm - SELF-ATTACH
 const fs = require("fs");
 const path = require("path");
 
 function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
-const FILE = path.join("./database", "auto.json");
+const FILE = path.join(__dirname, "..", "database", "auto.json");
 
 function load() { try { return JSON.parse(fs.readFileSync(FILE, "utf8")); } catch { return {}; } }
-function save(d) { fs.mkdirSync("./database", { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); }
+function save(d) { fs.mkdirSync(path.dirname(FILE), { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); }
 function isOn(chat, key) { const db = load(); return !!(db[chat]?.[key] || db["global"]?.[key]); }
 
 function getAllSenderIds(m, sender) {
@@ -45,35 +45,43 @@ function isAnyOwner(sock, m, sender, config) {
   return isPairedOwner(sock, ids) || isMainOwner(ids, config);
 }
 
-// ─── ENGINE INSIDE THIS FILE ───
-let engineAttached = false;
+function shouldAutoRecord(chat) {
+  const isGroup = chat?.endsWith("@g.us");
+  const isDM = chat?.endsWith("@s.whatsapp.net");
+  if (!isGroup && !isDM) return false;
+  if (isOn(chat, "autorecording")) return true;
+  if (isGroup && isOn(chat, "autorecordinggc")) return true;
+  if (isDM && isOn(chat, "autorecordingdm")) return true;
+  return false;
+}
+
+async function handleAutoRecording(sock, m, chat) {
+  try {
+    if (!sock || !m?.key || !chat) return false;
+    if (m.key.fromMe) return false;
+    if (!m.message) return false;
+    if (!shouldAutoRecord(chat)) return false;
+    await sock.sendPresenceUpdate("recording", chat);
+    return true;
+  } catch (e) {
+    console.log("[autorecording] failed:", e.message);
+    return false;
+  }
+}
+
+// SELF-ATTACH - Per-socket, survives reconnect, no global boolean
+const attachedSockets = new WeakSet();
 function attachEngine(sock) {
-  if (!sock || engineAttached) return;
-  engineAttached = true;
+  if (!sock || attachedSockets.has(sock)) return;
+  attachedSockets.add(sock);
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     try {
       if (type !== 'notify') return;
       for (const m of messages) {
         try {
-          if (!m?.message) continue;
-          const from = m.key.remoteJid;
+          const from = m.key?.remoteJid;
           if (!from) continue;
-          if (m.key.fromMe) continue;
-          const isGroup = from.endsWith("@g.us");
-          const isDM = from.endsWith("@s.whatsapp.net");
-          if (!isGroup && !isDM) continue;
-
-          // ─── CHECK 3 MODES ───
-          let shouldRecord = false;
-          // 1. BOTH - .autorecording on
-          if (isOn(from, "autorecording") || isOn("global", "autorecording")) shouldRecord = true;
-          // 2. GROUP ONLY - .autorecordinggc on
-          if (isGroup && (isOn(from, "autorecordinggc") || isOn("global", "autorecordinggc"))) shouldRecord = true;
-          // 3. DM ONLY - .autorecordingdm on
-          if (isDM && (isOn(from, "autorecordingdm") || isOn("global", "autorecordingdm"))) shouldRecord = true;
-
-          if (!shouldRecord) continue;
-          await sock.sendPresenceUpdate("recording", from);
+          await handleAutoRecording(sock, m, from);
         } catch {}
       }
     } catch {}
@@ -88,6 +96,9 @@ module.exports = {
   category: "Auto",
   ownerOnly: false,
   attachEngine,
+  handleAutoRecording,
+  shouldAutoRecord,
+  isOn,
   onMessage: async (a, b) => { try { const sock = a?.sock || a; if (sock) attachEngine(sock); } catch {} },
 
   execute: async (a, b, c) => {
@@ -96,6 +107,8 @@ module.exports = {
     else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; isOwner = ctx.isOwner || m?.isOwner; config = ctx.config; reply = ctx.reply || m?.reply; command = ctx.command || ctx.cmd || ctx.commandName; }
     if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
     if (!config) config = { mainOwner: [] };
+    // SELF-ATTACH - Running the command once attaches the engine
+    attachEngine(sock);
     if (!command) {
       const txt = m?.message?.conversation || m?.message?.extendedTextMessage?.text || "";
       command = txt.trim().split(/\s+/)[0].replace(/^[./!]/, "").toLowerCase();
@@ -105,11 +118,11 @@ module.exports = {
     const isGroup = chat?.endsWith("@g.us");
     const isDM = chat?.endsWith("@s.whatsapp.net");
 
-    // ─── DETECT MODE ───
+    const cmd = (command || "autorecording").toLowerCase();
     let mode = "both";
-    let cmd = (command || "autorecording").toLowerCase();
-    if (cmd.includes("gc") || cmd.includes("group")) mode = "gc";
-    else if (cmd.includes("dm")) mode = "dm";
+    if (["autorecordinggc", "autorecordgc", "autorecordinggroup", "recordinggc"].includes(cmd)) mode = "gc";
+    else if (["autorecordingdm", "autorecorddm", "recordingdm"].includes(cmd)) mode = "dm";
+    else if (["autorecording", "autorecord", "autorec", "recording"].includes(cmd)) mode = "both";
 
     let action = "";
     let scopeArg = "";
@@ -145,14 +158,13 @@ module.exports = {
       );
     }
 
-    // ─── PERMISSION ───
     if (isGlobal) {
       const senderIds = getAllSenderIds(m, sender);
       if (!isOwner && !isMainOwner(senderIds, config)) {
         return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *OWNER ONLY* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ Only Main Owner can set global autorecording.\n┃ ╼⟡ 👑 You are not Main Owner\n┗━━━━━━━━━━━━━━━━━❍`);
       }
     }
-    else if (isDM) {
+    else if (mode === "dm") {
       if (!isAnyOwner(sock, m, sender, config)) {
         return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *OWNER ONLY* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ In DM, only bot owner can set autorecording.\n┃ ╼⟡ 👑 You are not owner\n┗━━━━━━━━━━━━━━━━━❍`);
       }
@@ -166,6 +178,8 @@ module.exports = {
           return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *ADMIN ONLY* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ Only group admins and bot owners can set autorecording.\n┃ ╼⟡ ⛔ You are not admin\n┗━━━━━━━━━━━━━━━━━❍`);
         }
       }
+    } else if (!isGroup && !isDM) {
+      return reply("Use this command in a group or DM.");
     }
 
     const db = load(); if (!db[key]) db[key] = {};
@@ -181,7 +195,7 @@ module.exports = {
       `┃✧ *Bot Auto Recording 🎙️*\n` +
       `┃ ╼⟡ Status: ${action === "on" ? "✅ ON" : "❌ OFF"}\n` +
       `┃ ╼⟡ Mode: ${modeLabel}\n` +
-      `┃ ╼⟡ Scope: ${isGlobal ? "ALL chats (Global)" : isDM ? "THIS DM" : "THIS group"}\n` +
+      `┃ ╼⟡ Scope: ${isGlobal ? "ALL chats (Global)" : mode === "dm" ? "THIS DM" : "THIS group"}\n` +
       `┗━━━━━━━━━━━━━━━━━❍`
     );
   }
