@@ -1,12 +1,12 @@
-// Commands/autotyping.js - .autotyping / .autotypinggc / .autotypingdm - 3 Modes
+// Commands/autotyping.js - .autotyping / .autotypinggc / .autotypingdm - SELF-ATTACH
 const fs = require("fs");
 const path = require("path");
 
 function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
-const FILE = path.join("./database", "auto.json");
+const FILE = path.join(__dirname, "..", "database", "auto.json");
 
 function load() { try { return JSON.parse(fs.readFileSync(FILE, "utf8")); } catch { return {}; } }
-function save(d) { fs.mkdirSync("./database", { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); }
+function save(d) { fs.mkdirSync(path.dirname(FILE), { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); }
 function isOn(chat, key) { const db = load(); return !!(db[chat]?.[key] || db["global"]?.[key]); }
 
 function getAllSenderIds(m, sender) {
@@ -45,35 +45,43 @@ function isAnyOwner(sock, m, sender, config) {
   return isPairedOwner(sock, ids) || isMainOwner(ids, config);
 }
 
-// ─── ENGINE INSIDE THIS FILE ───
-let engineAttached = false;
+function shouldAutoType(chat) {
+  const isGroup = chat?.endsWith("@g.us");
+  const isDM = chat?.endsWith("@s.whatsapp.net");
+  if (!isGroup && !isDM) return false;
+  if (isOn(chat, "autotyping")) return true;
+  if (isGroup && isOn(chat, "autotypinggc")) return true;
+  if (isDM && isOn(chat, "autotypingdm")) return true;
+  return false;
+}
+
+async function handleAutoTyping(sock, m, chat) {
+  try {
+    if (!sock || !m?.key || !chat) return false;
+    if (m.key.fromMe) return false;
+    if (!m.message) return false;
+    if (!shouldAutoType(chat)) return false;
+    await sock.sendPresenceUpdate("composing", chat);
+    return true;
+  } catch (e) {
+    console.log("[autotyping] failed:", e.message);
+    return false;
+  }
+}
+
+// SELF-ATTACH - Per-socket, survives reconnect, no global boolean
+const attachedSockets = new WeakSet();
 function attachEngine(sock) {
-  if (!sock || engineAttached) return;
-  engineAttached = true;
+  if (!sock || attachedSockets.has(sock)) return;
+  attachedSockets.add(sock);
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     try {
       if (type !== 'notify') return;
       for (const m of messages) {
         try {
-          if (!m?.message) continue;
-          const from = m.key.remoteJid;
+          const from = m.key?.remoteJid;
           if (!from) continue;
-          if (m.key.fromMe) continue;
-          const isGroup = from.endsWith("@g.us");
-          const isDM = from.endsWith("@s.whatsapp.net");
-          if (!isGroup && !isDM) continue;
-
-          // ─── CHECK 3 MODES ───
-          let shouldType = false;
-          // 1. BOTH - .autotyping on
-          if (isOn(from, "autotyping") || isOn("global", "autotyping")) shouldType = true;
-          // 2. GROUP ONLY - .autotypinggc on
-          if (isGroup && (isOn(from, "autotypinggc") || isOn("global", "autotypinggc"))) shouldType = true;
-          // 3. DM ONLY - .autotypingdm on
-          if (isDM && (isOn(from, "autotypingdm") || isOn("global", "autotypingdm"))) shouldType = true;
-
-          if (!shouldType) continue;
-          await sock.sendPresenceUpdate("composing", from);
+          await handleAutoTyping(sock, m, from);
         } catch {}
       }
     } catch {}
@@ -88,6 +96,9 @@ module.exports = {
   category: "Auto",
   ownerOnly: false,
   attachEngine,
+  handleAutoTyping,
+  shouldAutoType,
+  isOn,
   onMessage: async (a, b) => { try { const sock = a?.sock || a; if (sock) attachEngine(sock); } catch {} },
 
   execute: async (a, b, c) => {
@@ -96,24 +107,22 @@ module.exports = {
     else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; isOwner = ctx.isOwner || m?.isOwner; config = ctx.config; reply = ctx.reply || m?.reply; command = ctx.command || ctx.cmd || ctx.commandName; }
     if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
     if (!config) config = { mainOwner: [] };
-    // Also try get command name from message text
+    // SELF-ATTACH - Running the command once attaches the engine
+    attachEngine(sock);
     if (!command) {
       const txt = m?.message?.conversation || m?.message?.extendedTextMessage?.text || "";
-      const first = txt.trim().split(/\s+/)[0].replace(/^[./!]/, "").toLowerCase();
-      command = first;
+      command = txt.trim().split(/\s+/)[0].replace(/^[./!]/, "").toLowerCase();
     }
 
     const chat = from;
     const isGroup = chat?.endsWith("@g.us");
     const isDM = chat?.endsWith("@s.whatsapp.net");
 
-    // ─── DETECT MODE ───
-    // 1. From command name: .autotypinggc / .autotypingdm / .autotyping
-    // 2. From args: .autotyping gc on / .autotyping dm on / .autotyping on
-    let mode = "both"; // default
-    let cmd = (command || "autotyping").toLowerCase();
-    if (cmd.includes("gc") || cmd.includes("group")) mode = "gc";
-    else if (cmd.includes("dm")) mode = "dm";
+    const cmd = (command || "autotyping").toLowerCase();
+    let mode = "both";
+    if (["autotypinggc", "autotyinggc", "typinggc", "autotypegc"].includes(cmd)) mode = "gc";
+    else if (["autotypingdm", "autotyingdm", "typingdm", "autotypedm"].includes(cmd)) mode = "dm";
+    else if (["autotyping", "autotying", "typing", "autotype"].includes(cmd)) mode = "both";
 
     let action = "";
     let scopeArg = "";
@@ -149,21 +158,17 @@ module.exports = {
       );
     }
 
-    // ─── PERMISSION ───
-    // Global = Main Owner only
     if (isGlobal) {
       const senderIds = getAllSenderIds(m, sender);
       if (!isOwner && !isMainOwner(senderIds, config)) {
         return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *OWNER ONLY* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ Only Main Owner can set global autotyping.\n┃ ╼⟡ 👑 You are not Main Owner\n┗━━━━━━━━━━━━━━━━━❍`);
       }
     }
-    // DM = Owner only
-    else if (isDM) {
+    else if (mode === "dm") {
       if (!isAnyOwner(sock, m, sender, config)) {
         return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *OWNER ONLY* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ In DM, only bot owner can set autotyping.\n┃ ╼⟡ 👑 You are not owner\n┗━━━━━━━━━━━━━━━━━❍`);
       }
     }
-    // GROUP = Admin + Owner
     else if (isGroup) {
       if (m?.isAdmin !== true) {
         const { admins } = await getGroupAdmins(sock, chat);
@@ -173,6 +178,8 @@ module.exports = {
           return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *ADMIN ONLY* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ Only group admins and bot owners can set autotyping.\n┃ ╼⟡ ⛔ You are not admin\n┗━━━━━━━━━━━━━━━━━❍`);
         }
       }
+    } else if (!isGroup && !isDM) {
+      return reply("Use this command in a group or DM.");
     }
 
     const db = load(); if (!db[key]) db[key] = {};
@@ -188,7 +195,7 @@ module.exports = {
       `┃✧ *Bot Auto Typing ✍️*\n` +
       `┃ ╼⟡ Status: ${action === "on" ? "✅ ON" : "❌ OFF"}\n` +
       `┃ ╼⟡ Mode: ${modeLabel}\n` +
-      `┃ ╼⟡ Scope: ${isGlobal ? "ALL chats (Global)" : isDM ? "THIS DM" : "THIS group"}\n` +
+      `┃ ╼⟡ Scope: ${isGlobal ? "ALL chats (Global)" : mode === "dm" ? "THIS DM" : "THIS group"}\n` +
       `┗━━━━━━━━━━━━━━━━━❍`
     );
   }
