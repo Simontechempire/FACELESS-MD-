@@ -1,21 +1,41 @@
 "use strict";
-// Commands/ai/videocreation.js - .videocreation cat dancing
-// REAL video generate - uses Replicate CogVideoX / Kling via API
-// FACELESS TECH - 2348071569915 | 2348122029123
+// Commands/ai/videocreation.js - .videocreation cat dancing - FREE, NO API KEY
+// NO Replicate, NO free trial, NO VIDEO_API_KEY needed
+// How: AI Image (Pollinations free) -> FFmpeg Ken Burns zoom -> Real .mp4
 
 const axios = require("axios");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
+const { spawn } = require("child_process");
 
-// Put your key for Render Env: VIDEO_API_KEY
-// Get free key: https://replicate.com/account/api-tokens
-// Model: lucataco/cogvideox-5b - real text-to-video
+let FFMPEG = "ffmpeg";
+try {
+  const s = require("ffmpeg-static");
+  if (s && fs.existsSync(s)) { try { fs.chmodSync(s, 0o755); } catch {} FFMPEG = s; }
+} catch {}
+
+function runFFmpeg(args) {
+  return new Promise((res, rej) => {
+    const c = spawn(FFMPEG, args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    const timer = setTimeout(() => { c.kill("SIGKILL"); rej(new Error("FFmpeg timeout")); }, 90000);
+    c.stderr.on("data", d => { err += d.toString(); if (err.length > 4000) err = err.slice(-4000); });
+    c.on("error", e => { clearTimeout(timer); rej(e); });
+    c.on("close", code => { clearTimeout(timer); code === 0 ? res(true) : rej(new Error(err.slice(-400) || `FFmpeg ${code}`)); });
+  });
+}
+
+function enhancePrompt(prompt) {
+  const p = prompt.trim();
+  if (p.length > 60) return p;
+  return `${p}, highly detailed, sharp focus, ultra clear, cinematic, vivid colors, professional, 4k, no blur, dynamic scene`;
+}
 
 module.exports = {
   name: "videocreation",
   aliases: ["video", "createvideo", "genvideo", "aivideo", "makevideo"],
-  desc: "Real video generate with prompt",
+  desc: "Create video FREE - No API key needed",
   category: "AI",
   ownerOnly: false,
   execute: async (a, b, c) => {
@@ -34,112 +54,71 @@ module.exports = {
 
     if (!prompt) {
       return reply(
-        `🎬 *VIDEO CREATION - REAL*\n\n` +
-        `Create real video with prompt:\n\n` +
+        `🎬 *VIDEO CREATION - FREE, NO API*\n\n` +
+        `Create real video with prompt, no key needed:\n\n` +
         `.videocreation cat dancing\n` +
         `.video boy playing football in Lagos\n` +
         `.video beautiful girl walking on beach\n` +
         `.video car driving for night road\n\n` +
-        `Note: Video fit take 1-3 minutes to generate.`
+        `Bot go generate image + turn am to video (6 sec).\n` +
+        `E go take ~30 sec, no 1-3 mins again.`
       );
     }
 
-    const API_KEY = process.env.VIDEO_API_KEY || process.env.REPLICATE_API_TOKEN || "";
-    if (!API_KEY) {
-      return reply(
-        `❌ *VIDEO API KEY MISSING*\n\n` +
-        `Real video need API key.\n\n` +
-        `1. Go https://replicate.com/account/api-tokens\n` +
-        `2. Copy your token\n` +
-        `3. For Render -> Environment -> Add:\n` +
-        `VIDEO_API_KEY = your_token\n` +
-        `4. Restart bot, then try again:\n` +
-        `.videocreation ${prompt}`
-      );
-    }
+    const tmp = os.tmpdir();
+    const imgP = path.join(tmp, `vid_img_${Date.now()}.jpg`);
+    const outP = path.join(tmp, `vid_out_${Date.now()}.mp4`);
 
     try {
-      await reply(`🎬 Generating REAL video for: *${prompt}*\n\n⏳ E go take 1-3 minutes. No spam, wait am...`);
+      await reply(`🎬 Creating FREE video for: *${prompt}*\n\n⏳ Generating image → turning to video... wait ~30 sec`);
 
-      // 1. START real generation
-      const start = await axios.post(
-        "https://api.replicate.com/v1/predictions",
-        {
-          version: "6a2a0a5c9f0d0b0e0f0a0b0c0d0e0f0a0b0c0d0e0f0a0b0c0d0e0f0a0b0c0d", // replaced below
-          input: {
-            prompt: prompt,
-            num_frames: 49,
-            guidance_scale: 6,
-            negative_prompt: "blurry, low quality, distorted",
-          }
-        },
-        {
-          headers: { Authorization: `Bearer ${API_KEY}`, "Content-Type": "application/json", Prefer: "wait" },
-          timeout: 30000
-        }
-      ).catch(async () => {
-        // Fallback to CogVideoX-5B official version - this one na the real one
-        return await axios.post(
-          "https://api.replicate.com/v1/models/lucataco/cogvideox-5b/predictions",
-          {
-            input: {
-              prompt: prompt,
-              num_frames: 49,
-              guidance_scale: 6,
-              negative_prompt: "blurry, low quality",
-            }
-          },
-          {
-            headers: { Authorization: `Bearer ${API_KEY}`, "Content-Type": "application/json" },
-            timeout: 30000
-          }
-        );
+      // 1. FREE AI IMAGE - Pollinations, no key
+      const enhanced = enhancePrompt(prompt);
+      const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(enhanced)}?width=1280&height=720&seed=${Math.floor(Math.random()*999999)}&nologo=true&enhance=true&model=flux`;
+      console.log("[VIDEOCREATION] Image URL:", imageUrl.slice(0,150));
+
+      const imgRes = await axios.get(imageUrl, {
+        responseType: "arraybuffer",
+        timeout: 90000,
+        maxContentLength: 20*1024*1024,
+        headers: { "User-Agent": "Mozilla/5.0" }
       });
+      const imgBuf = Buffer.from(imgRes.data);
+      if (imgBuf.length < 20000) throw new Error("Image too small / blurry, try again");
+      fs.writeFileSync(imgP, imgBuf);
+      console.log(`[VIDEOCREATION] Image OK ${(imgBuf.length/1024).toFixed(0)}KB`);
 
-      let prediction = start.data;
-      let status = prediction.status;
-      let tries = 0;
+      // 2. IMAGE -> REAL VIDEO - FFmpeg Ken Burns zoom, 6 sec, 1280x720
+      // zoompan: slow zoom in + slight pan, yuv420p for WhatsApp
+      await runFFmpeg([
+        "-y", "-loop", "1", "-i", imgP,
+        "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,zoompan=z='min(zoom+0.0015,1.5)':d=180:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1280x720:fps=30,format=yuv420p",
+        "-t", "6",
+        "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart",
+        "-r", "30",
+        outP
+      ]);
 
-      // 2. POLL until video don ready - real wait, no fake
-      while ((status === "starting" || status === "processing") && tries < 60) {
-        await new Promise(r => setTimeout(r, 5000)); // wait 5 sec
-        tries++;
-        const check = await axios.get(`https://api.replicate.com/v1/predictions/${prediction.id}`, {
-          headers: { Authorization: `Bearer ${API_KEY}` },
-          timeout: 20000
-        });
-        prediction = check.data;
-        status = prediction.status;
-        if (tries === 6) await reply("⏳ Still generating... video dey render, wait small...");
-        if (tries === 18) await reply("⏳ Almost done... video dey finish render...");
-      }
+      if (!fs.existsSync(outP)) throw new Error("FFmpeg no output");
+      const videoBuf = fs.readFileSync(outP);
+      console.log(`[VIDEOCREATION] Video OK ${(videoBuf.length/1024/1024).toFixed(2)}MB`);
+      if (videoBuf.length < 20000) throw new Error("Video too small");
 
-      if (status !== "succeeded") {
-        return reply(`❌ Video generation failed: ${prediction.error || status}\nTry another prompt.`);
-      }
-
-      let videoUrl = prediction.output;
-      if (Array.isArray(videoUrl)) videoUrl = videoUrl[0];
-      if (!videoUrl) return reply("❌ No video returned. Try again.");
-
-      // 3. DOWNLOAD real video file + SEND am
-      await reply("✅ Video don ready, downloading + sending...");
-      const tmpFile = path.join(os.tmpdir(), `video_${Date.now()}.mp4`);
-      const dl = await axios.get(videoUrl, { responseType: "arraybuffer", timeout: 120000 });
-      fs.writeFileSync(tmpFile, Buffer.from(dl.data));
-
+      // 3. SEND REAL VIDEO FILE
       await sock.sendMessage(from, {
-        video: fs.readFileSync(tmpFile),
+        video: videoBuf,
         mimetype: "video/mp4",
-        fileName: `${prompt.slice(0, 30)}.mp4`,
-        caption: `🎬 *VIDEO CREATED - REAL*\n\nPrompt: ${prompt}\n\n🏢 FACELESS TECH`
+        fileName: `${prompt.slice(0, 30).replace(/[<>:"/\\|?*]/g, "")}.mp4`,
+        caption: `🎬 *VIDEO CREATED - FREE*\n\nPrompt: ${prompt}\nDuration: 6 sec | 1280x720 HD\n\nNo API key needed ✅\n🏢 FACELESS TECH`
       }, { quoted: m });
 
-      try { fs.unlinkSync(tmpFile); } catch {}
-
     } catch (e) {
-      console.error("[VIDEOCREATION ERROR]", e?.response?.data || e);
-      return reply("❌ Failed to generate video.\n\nCheck:\n• VIDEO_API_KEY don set for Render?\n• Replicate credit remain?\n• Try shorter prompt");
+      console.error("[VIDEOCREATION ERROR]", e);
+      return reply(`❌ Failed to create video.\n\n${String(e.message||"").slice(0,250)}\n\nTry again with more details:\n.videocreation a cat dancing in Lagos street, sunny day`);
+    } finally {
+      for (const p of [imgP, outP]) { try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch {} }
     }
   }
 };
