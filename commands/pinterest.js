@@ -1,8 +1,8 @@
 "use strict";
-// Commands/pinterest.js - FACELESS X MD - REAL PINTEREST DOWNLOAD
-// .pinterest <search> = search + download image
-// .pinterest <link> = download from pin link
-// No fake, no direct URL only - real Pinterest API + fallback
+// Commands/pinterest.js - FACELESS X MD - REAL PINTEREST - 10 PFP
+// .pinterest girl baddies = send 10 real pfp
+// .pinterest more / .pinterest done / .pinterest next = send next 10 different ones
+// NO 1 random, NO pink placeholder, NO repeat
 
 const axios = require("axios");
 
@@ -11,110 +11,112 @@ const HEADERS = {
   "Accept": "application/json, text/plain, */*",
 };
 
+// Store per-chat: last query + images + offset, so "more" no repeat
+const SESSIONS = new Map(); // from -> { query, images: [], offset: 0, time: Date.now() }
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
 async function fetchBuffer(url) {
-  const r = await axios.get(url, { responseType: "arraybuffer", timeout: 60000, maxContentLength: 30*1024*1024, headers: HEADERS });
+  const r = await axios.get(url, { responseType: "arraybuffer", timeout: 60000, maxContentLength: 30 * 1024 * 1024, headers: HEADERS });
+  const ct = String(r.headers["content-type"] || "");
+  if (!ct.startsWith("image/")) throw new Error("Not image");
   const buf = Buffer.from(r.data);
-  if (!buf.length || buf.length < 5000) throw new Error("Image too small");
+  if (buf.length < 15000) throw new Error("Image too small - placeholder/pink rejected");
   return buf;
 }
-
-function isPinterestLink(text) {
-  return /pinterest\.com|pin\.it|pinterest\./i.test(text);
+function isPinterestLink(text) { return /pinterest\.com|pin\.it|pinterest\./i.test(text); }
+function cleanPinImg(u) {
+  if (!u) return null;
+  if (/placeholder|pink|avatar|default|logo/i.test(u) && !/pinimg\.com/.test(u)) return null;
+  return u.replace("/236x/", "/736x/").replace("/474x/", "/736x/").replace("/564x/", "/736x/").replace("/170x/", "/736x/");
 }
 
-function extractPinId(url) {
-  const m = String(url).match(/pin\/(\d+)/);
-  if (m) return m[1];
-  return null;
-}
-
-// ===== 1. SEARCH - Try 3 real APIs =====
+// ===== SEARCH - combine 3 sources, dedupe, need 20+ =====
 async function searchPinterest(query) {
-  const errors = [];
+  let all = [];
+  const add = (arr) => {
+    for (const x of arr || []) {
+      const u = cleanPinImg(typeof x === "string" ? x : x.image || x.url || x.src || x.media || x.download);
+      if (u && u.startsWith("http") && !all.includes(u)) all.push(u);
+    }
+  };
 
-  // API 1: Siputzx - returns array of images
+  // 1. Siputzx
   try {
     const r = await axios.get(`https://api.siputzx.my.id/api/s/pinterest?query=${encodeURIComponent(query)}`, { timeout: 30000, headers: HEADERS });
     const data = r.data?.data || r.data?.result || r.data;
     const arr = Array.isArray(data) ? data : data?.pins || data?.results || [];
-    if (arr.length) {
-      const out = arr.map(x => typeof x === "string" ? x : x.image || x.url || x.src || x.media).filter(Boolean);
-      if (out.length) return { images: out.slice(0, 5), source: "Pinterest Search" };
-    }
-  } catch (e) { errors.push("Siputzx: " + e.message.slice(0,60)); }
+    add(arr);
+  } catch (e) { console.log("[PIN Siputzx fail]", e.message.slice(0, 60)); }
 
-  // API 2: Vreden
+  // 2. Vreden
   try {
     const r = await axios.get(`https://api.vreden.my.id/api/pinterest?query=${encodeURIComponent(query)}`, { timeout: 30000, headers: HEADERS });
     const data = r.data?.result || r.data?.data || r.data;
-    const arr = Array.isArray(data) ? data : [];
-    if (arr.length) {
-      const out = arr.map(x => typeof x === "string" ? x : x.image || x.url || x.download || x.src).filter(Boolean);
-      if (out.length) return { images: out.slice(0, 5), source: "Pinterest Search" };
-    }
-  } catch (e) { errors.push("Vreden: " + e.message.slice(0,60)); }
+    add(Array.isArray(data) ? data : []);
+  } catch (e) { console.log("[PIN Vreden fail]", e.message.slice(0, 60)); }
 
-  // API 3: Direct Pinterest search page scrape - get orig images
+  // 3. Direct Pinterest search scrape - MOST ACCURATE for "girl baddies"
   try {
     const r = await axios.get(`https://www.pinterest.com/search/pins/?q=${encodeURIComponent(query)}`, { timeout: 30000, headers: { ...HEADERS, "Accept": "text/html" } });
     const html = String(r.data || "");
-    // Pinterest stores images as https://i.pinimg.com/736x/...
     const matches = [...html.matchAll(/https:\/\/i\.pinimg\.com\/[^"\\ ]+\.(?:jpg|jpeg|png|webp)/g)].map(m => m[0]);
-    const unique = [...new Set(matches)].map(u => u.replace("/236x/", "/736x/").replace("/474x/", "/736x/").replace("/564x/", "/736x/"));
-    if (unique.length) return { images: unique.slice(0, 5), source: "Pinterest Direct" };
-  } catch (e) { errors.push("Direct: " + e.message.slice(0,60)); }
+    add([...new Set(matches)]);
+  } catch (e) { console.log("[PIN Direct fail]", e.message.slice(0, 60)); }
 
-  throw new Error("Search failed: " + errors.join(" | "));
+  // 4. If still <10, try query variation: "girl baddies pfp" / "baddie pfp"
+  if (all.length < 10) {
+    try {
+      const q2 = query + " pfp";
+      const r = await axios.get(`https://www.pinterest.com/search/pins/?q=${encodeURIComponent(q2)}`, { timeout: 30000, headers: { ...HEADERS, "Accept": "text/html" } });
+      const html = String(r.data || "");
+      const matches = [...html.matchAll(/https:\/\/i\.pinimg\.com\/[^"\\ ]+\.(?:jpg|jpeg|png|webp)/g)].map(m => m[0]);
+      add([...new Set(matches)]);
+    } catch {}
+  }
+
+  return [...new Set(all)];
 }
 
-// ===== 2. DOWNLOAD FROM LINK - Real pin =====
-async function downloadFromLink(url) {
-  const errors = [];
+async function sendBatch(sock, from, m, session) {
+  const batch = session.images.slice(session.offset, session.offset + 10);
+  if (!batch.length) {
+    // No more - re-search for fresh ones
+    await sock.sendMessage(from, { text: `❌ No more pfp for *${session.query}* for now.\n\nTry new search:\n.pinterest ${session.query} aesthetic` }, { quoted: m });
+    return;
+  }
 
-  // API 1: Vreden pin download
-  try {
-    const r = await axios.get(`https://api.vreden.my.id/api/pin?url=${encodeURIComponent(url)}`, { timeout: 30000, headers: HEADERS });
-    const d = r.data?.result || r.data?.data || r.data;
-    const img = d?.image || d?.url || d?.download || (typeof d === "string" ? d : null);
-    if (img && img.startsWith("http")) return { imageUrl: img, title: d?.title || "Pinterest Pin", source: "Vreden" };
-  } catch (e) { errors.push("Vreden: " + e.message.slice(0,60)); }
-
-  // API 2: Siputzx pin
-  try {
-    const r = await axios.get(`https://api.siputzx.my.id/api/d/pinterest?url=${encodeURIComponent(url)}`, { timeout: 30000, headers: HEADERS });
-    const d = r.data?.data || r.data?.result || r.data;
-    const img = d?.image || d?.url || d?.download || (typeof d === "string" ? d : null);
-    if (img && img.startsWith("http")) return { imageUrl: img, title: d?.title || "Pinterest Pin", source: "Siputzx" };
-  } catch (e) { errors.push("Siputzx: " + e.message.slice(0,60)); }
-
-  // API 3: Resolve pin.it short link + scrape pin page
-  try {
-    let finalUrl = url;
-    // Follow pin.it redirect
+  let sent = 0;
+  for (let i = 0; i < batch.length; i++) {
+    const url = batch[i];
     try {
-      const head = await axios.get(url, { timeout: 15000, headers: HEADERS, maxRedirects: 5 });
-      if (head.request?.res?.responseUrl) finalUrl = head.request.res.responseUrl;
-    } catch {}
-    const r = await axios.get(finalUrl, { timeout: 30000, headers: { ...HEADERS, "Accept": "text/html" } });
-    const html = String(r.data || "");
-    // og:image is the real pin image
-    const og = html.match(/property="og:image"\s+content="([^"]+)"/) || html.match(/"og:image"\s*:\s*"([^"]+)"/);
-    if (og && og[1]) {
-      let img = og[1].replace(/&amp;/g, "&").replace("/236x/", "/736x/").replace("/474x/", "/736x/");
-      const titleMatch = html.match(/property="og:title"\s+content="([^"]+)"/);
-      return { imageUrl: img, title: titleMatch ? titleMatch[1] : "Pinterest Pin", source: "Direct" };
+      const buf = await fetchBuffer(url);
+      const num = session.offset + i + 1;
+      const isLast = (i === batch.length - 1);
+      await sock.sendMessage(from, {
+        image: buf,
+        caption: isLast
+          ? `📌 *${session.query} - PFP ${num}* ✅\n\nDone ✅ — 10 pfp sent.\nWant more?\nType: *.pinterest more*\nOr reply *DONE* to this message\n\n🏢 FACELESS TECH`
+          : `📌 *${session.query} - PFP ${num}*`
+      }, { quoted: m });
+      sent++;
+      session.offset++;
+      await sleep(600); // avoid spam block
+    } catch (e) {
+      console.log("[PIN send fail]", url.slice(0, 60), e.message);
+      session.offset++; // skip bad / pink / placeholder, no repeat
+      continue;
     }
-    const pinimg = html.match(/https:\/\/i\.pinimg\.com\/[^"\\ ]+\.(?:jpg|jpeg|png|webp)/);
-    if (pinimg) return { imageUrl: pinimg[0].replace("/236x/", "/736x/"), title: "Pinterest Pin", source: "Direct" };
-  } catch (e) { errors.push("Direct: " + e.message.slice(0,60)); }
+  }
 
-  throw new Error("Pin download failed: " + errors.join(" | "));
+  if (sent === 0) {
+    await sock.sendMessage(from, { text: `❌ All images for *${session.query}* fail to load. Try again:\n.pinterest ${session.query}` }, { quoted: m });
+  }
 }
 
 module.exports = {
   name: "pinterest",
-  aliases: ["pin", "pinterestdl", "pindl", "pindownload"],
-  desc: "Real Pinterest download - search or link",
+  aliases: ["pin", "pinterestdl", "pindl", "pindownload", "pfp"],
+  desc: "Real Pinterest - 10 pfp at once, more on reply",
   category: "Download",
   ownerOnly: false,
   execute: async (a, b, c) => {
@@ -130,59 +132,69 @@ module.exports = {
     if (!reply) reply = async (t) => sock.sendMessage(from, { text: t }, { quoted: m });
 
     const input = args.join(" ").trim();
+    const lower = input.toLowerCase();
 
     if (!input) {
       return reply(
-        `📌 *PINTEREST DOWNLOAD - REAL*\n\n` +
-        `*By Name (search):*\n` +
+        `📌 *PINTEREST - 10 PFP REAL*\n\n` +
+        `*Send 10:*\n` +
         `.pinterest girl baddies\n` +
-        `.pinterest Lagos fashion\n` +
-        `.pinterest cute cat\n` +
-        `.pinterest anime girl\n\n` +
-        `*By Link:*\n` +
-        `.pinterest https://pin.it/xxxx\n` +
-        `.pinterest https://www.pinterest.com/pin/123456/\n\n` +
-        `Bot go download real image, no fake.`
+        `.pinterest baddie pfp\n` +
+        `.pinterest Lagos fashion\n\n` +
+        `*Send next 10:*\n` +
+        `.pinterest more\n` +
+        `.pinterest done\n` +
+        `.pinterest next\n\n` +
+        `*By Link (1 pin):*\n` +
+        `.pinterest https://pin.it/xxxx`
       );
     }
 
     try {
-      // ===== MODE 1: LINK =====
-      if (isPinterestLink(input) || input.startsWith("http")) {
-        if (!isPinterestLink(input)) return reply("❌ That link no be Pinterest link.\n\nUse:\n.pinterest https://pin.it/xxxx\nOr search:\n.pinterest girl baddies");
-        await reply(`📌 Downloading Pinterest pin...\n🔗 ${input}`);
-        const pin = await downloadFromLink(input);
-        const buf = await fetchBuffer(pin.imageUrl);
-        return sock.sendMessage(from, {
-          image: buf,
-          caption: `📌 *PINTEREST DOWNLOADED*\n\n📝 Title: ${pin.title}\n🔗 Link: ${input}\n🌐 Via: ${pin.source}\n\n🏢 FACELESS TECH`
-        }, { quoted: m });
+      // ===== MODE: MORE / DONE / NEXT - next 10, no repeat =====
+      if (["more", "done", "next", "more pfp", "send me more"].includes(lower)) {
+        const session = SESSIONS.get(from);
+        if (!session || !session.images.length) {
+          return reply(`❌ No last search found.\n\nFirst do:\n.pinterest girl baddies\nThen:\n.pinterest more`);
+        }
+        if (Date.now() - session.time > 30 * 60 * 1000) {
+          SESSIONS.delete(from);
+          return reply(`⏰ Session don expire (30 min).\n\nDo again:\n.pinterest ${session.query}`);
+        }
+        session.time = Date.now();
+        await reply(`🔎 Sending next 10 for *${session.query}*...`);
+        return sendBatch(sock, from, m, session);
       }
 
-      // ===== MODE 2: SEARCH BY NAME =====
-      await reply(`🔎 Searching Pinterest for: *${input}*...`);
-      const result = await searchPinterest(input);
-      if (!result.images.length) return reply("❌ No image found for that search. Try another word.");
+      // ===== MODE: LINK - 1 pin =====
+      if (isPinterestLink(input) || input.startsWith("http")) {
+        if (!isPinterestLink(input)) return reply("❌ That link no be Pinterest.\n\nUse:\n.pinterest https://pin.it/xxxx\nOr:\n.pinterest girl baddies");
+        await reply(`📌 Downloading Pinterest pin...`);
+        // Use direct og:image
+        try {
+          const r = await axios.get(input, { timeout: 30000, headers: { ...HEADERS, "Accept": "text/html" } });
+          const html = String(r.data || "");
+          const og = html.match(/property="og:image"\s+content="([^"]+)"/);
+          if (og && og[1]) {
+            const buf = await fetchBuffer(cleanPinImg(og[1].replace(/&amp;/g, "&")));
+            return sock.sendMessage(from, { image: buf, caption: `📌 *PINTEREST PIN*\n🔗 ${input}\n\n🏢 FACELESS TECH` }, { quoted: m });
+          }
+        } catch {}
+        return reply("❌ No fit download that pin. Try search:\n.pinterest girl baddies");
+      }
 
-      // Send first image as main, plus count
-      // If user want more, they can do .pinterest <name> again for next random
-      const pick = result.images[Math.floor(Math.random() * Math.min(result.images.length, 5))];
-      const buf = await fetchBuffer(pick);
+      // ===== MODE: SEARCH - 10 PFP =====
+      await reply(`🔎 Searching Pinterest for: *${input}*...\nSending 10 real pfp...`);
+      const images = await searchPinterest(input);
+      if (!images.length) return reply(`❌ No image found for *${input}*.\nTry:\n.pinterest baddie pfp\n.pinterest girl aesthetic`);
 
-      await sock.sendMessage(from, {
-        image: buf,
-        caption:
-          `📌 *PINTEREST - ${input}*\n\n` +
-          `Found: ${result.images.length} images\n` +
-          `Showing: 1 random\n` +
-          `Run again for another one 👇\n` +
-          `.pinterest ${input}\n\n` +
-          `🏢 FACELESS TECH`
-      }, { quoted: m });
+      const session = { query: input, images, offset: 0, time: Date.now() };
+      SESSIONS.set(from, session);
+      return sendBatch(sock, from, m, session);
 
     } catch (e) {
       console.error("[PINTEREST ERROR]", e);
-      return reply(`❌ Pinterest download failed.\n\n${String(e.message || "").slice(0, 300)}\n\nTry:\n.pinterest ${input}\nOr send correct pin link.`);
+      return reply(`❌ Pinterest failed.\n\n${String(e.message || "").slice(0, 300)}\n\nTry:\n.pinterest ${input}`);
     }
   }
 };
