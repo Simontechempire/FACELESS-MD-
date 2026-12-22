@@ -91,7 +91,7 @@ function ensureListener(sock) {
         } catch {}
         if (mode === 'warn') {
           await sock.sendMessage(groupJid, {
-            text: `⚠️ @${digits(offender)} ${toSC('do not mention this group in your status')}`,
+            text: `𖥂 @${digits(offender)} ${toSC('𖥂do not mention this group in your status next time you will be remove𖥂')}`,
             mentions: [offender]
           }).catch(() => {});
         }
@@ -126,14 +126,14 @@ module.exports = {
       }
     } catch {}
     if (!isAdmin && !isAnyOwner(sock, m, sender, config)) {
-      return await reply(`⛔ ${toSC('only admins can use this')}`);
+      return await reply(`𖥂 ${toSC('only admins can use this')}`);
     }
     ensureListener(sock);
     const mode = (args[0] || '').toLowerCase();
     const current = globalThis._statusMode[from] || 'off';
     if (!mode) {
       return await reply(
-        `⚙️ ${toSC('status mention mode')}: ${current}\n\n` +
+        `𖥂 ${toSC('status mention mode')}: ${current}\n\n` +
         `.statusmode warn - ${toSC('warn + delete')}\n` +
         `.statusmode kick - ${toSC('kick + delete')}\n` +
         `.statusmode delete - ${toSC('delete only')}\n` +
