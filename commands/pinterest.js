@@ -153,7 +153,7 @@ async function sendBatch(sock, from, m, session) {
 
 module.exports = {
   name: "pinterest",
-  aliases: ["pin", "pinterestdl", "pindl", "pindownload", "pfp"],
+  aliases: ["pinterestdl", "pindl", "pindownload", "pfp"],
   desc: "Real Pinterest - 10 pfp at once, more on reply - No pink placeholder",
   category: "Download",
   ownerOnly: false,
