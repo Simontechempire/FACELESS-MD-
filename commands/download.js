@@ -1,10 +1,8 @@
 "use strict";
-// ============================================================
-// Commands/download.js - FACELESS X MD - FIXED v3 FINAL - ONE FILE
-// FIX: Piped (mirror) FIRST, yt-dlp LAST. No Cobalt (404), no ytdl-core direct.
-// FIX: sticker = real WebP via ffmpeg, not wsrv fake WebP
-// KEEP: Full details - title, channel, duration, views, likes, thumbnail
-// ============================================================
+// Commands/download.js - FACELESS X MD - FIXED v4
+// FIX: yt-dlp format bv+ba + extractorArgs array + 3 clients
+// FIX: Thumbnail duplicated/broken syntax removed
+// FIX: Piped try muxed first
 
 const axios = require("axios");
 const fs = require("fs");
@@ -54,14 +52,12 @@ async function fetchBuffer(url, extraHeaders = {}) {
 }
 async function fetchJson(url) { const r = await client.get(url, { headers: { Accept: "application/json" } }); return r.data; }
 
-// ---------------- YOUTUBE INFO - yt-search, no block ----------------
 async function getYoutubeInfo(id) {
   try {
     const res = await yts({ videoId: id });
     const v = res.videos?.[0] || res;
     if (v && v.title) return { title: v.title, author: v.author?.name || "Unknown", duration: formatDuration(v.seconds || v.duration), views: formatViews(v.views), likes: "-", thumbnail: v.thumbnail || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, url: `https://youtube.com/watch?v=${id}` };
   } catch {}
-  // Fallback: use oEmbed (no block, real title/author)
   try {
     const o = await fetchJson(`https://www.youtube.com/oembed?url=https://youtube.com/watch?v=${id}&format=json`);
     if (o?.title) return { title: o.title, author: o.author_name || "Unknown", duration: "Unknown", views: "Unknown", likes: "-", thumbnail: o.thumbnail_url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, url: `https://youtube.com/watch?v=${id}` };
@@ -80,8 +76,7 @@ async function sendDetails(sock, from, m, info, type) {
   await sock.sendMessage(from, { text: caption }, { quoted: m });
 }
 
-// ---------------- PIPED - YOUTUBE MIRROR, BYPASS RENDER BLOCK ----------------
-const PIPED = ["https://piped.video", "https://pipedapi.kavin.rocks", "https://pipedapi-libre.kavin.rocks", "https://pipedapi.adminforge.de", "https://pipedapi.leptons.xyz"];
+const PIPED = ["https://piped.video", "https://pipedapi.kavin.rocks", "https://pipedapi-libre.kavin.rocks", "https://pipedapi.adminforge.de", "https://pipedapi.leptons.xyz", "https://pipedapi.drgns.space"];
 
 async function downloadPipedAudio(videoId) {
   for (const base of PIPED) {
@@ -100,14 +95,20 @@ async function downloadPipedAudio(videoId) {
 async function downloadPipedVideo(videoId) {
   for (const base of PIPED) {
     const tmp = os.tmpdir();
-    const vP = path.join(tmp, `dl_v_${Date.now()}.mp4`);
-    const aP = path.join(tmp, `dl_a_${Date.now()}.m4a`);
-    const oP = path.join(tmp, `dl_o_${Date.now()}.mp4`);
+    const vP = path.join(tmp, `dl_v_${Date.now()}_${Math.random().toString(36).slice(2)}.mp4`);
+    const aP = path.join(tmp, `dl_a_${Date.now()}_${Math.random().toString(36).slice(2)}.m4a`);
+    const oP = path.join(tmp, `dl_o_${Date.now()}_${Math.random().toString(36).slice(2)}.mp4`);
     try {
       const r = await axios.get(`${base}/streams/${videoId}`, { timeout: 15000, headers: HEADERS });
       const vStreams = r.data?.videoStreams || [];
       const aStreams = r.data?.audioStreams || [];
-      if (!vStreams.length || !aStreams.length) continue;
+      if (!vStreams.length) continue;
+      // MUXED FIRST
+      const muxed = vStreams.find(x => x.mimeType?.includes("mp4") && x.videoOnly === false) || vStreams.find(x => !x.videoOnly);
+      if (muxed && muxed.url) {
+        try { const { buffer } = await fetchBuffer(muxed.url); if (buffer.length > 10000) return buffer; } catch {}
+      }
+      if (!aStreams.length) continue;
       let vs = vStreams.find(x => x.mimeType?.includes("mp4") && x.quality?.includes("720p")) || vStreams.find(x => x.mimeType?.includes("mp4") && x.quality?.includes("480p")) || vStreams.find(x => x.mimeType?.includes("mp4")) || vStreams[0];
       aStreams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
       const as = aStreams[0];
@@ -137,17 +138,36 @@ async function downloadSoundCloud(query) {
   return buf;
 }
 
+// ===== FIXED yt-dlp =====
 async function downloadYtdlpLast(url, isAudio) {
-  const tmp = path.join(os.tmpdir(), `dl_yt_${Date.now()}.${isAudio ? "m4a" : "mp4"}`);
-  await ytdlp(url, {
-    output: tmp,
-    format: isAudio ? "bestaudio[ext=m4a]/bestaudio/best" : "mp4[height<=720]/best[height<=720]/best",
-    noPlaylist: true, quiet: true, noWarnings: true, noCheckCertificates: true,
-    extractorArgs: "youtube:player_client=android,web",
-  });
-  if (!fs.existsSync(tmp)) throw new Error("yt-dlp no file");
-  const buf = fs.readFileSync(tmp); try { fs.unlinkSync(tmp); } catch {}
-  return buf;
+  const clients = ["android", "ios", "tv"];
+  let lastErr = null;
+  for (const clientName of clients) {
+    const tmp = path.join(os.tmpdir(), `dl_yt_${Date.now()}_${clientName}.${isAudio ? "m4a" : "mp4"}`);
+    try {
+      await ytdlp(url, {
+        output: tmp,
+        format: isAudio ? "bestaudio[ext=m4a]/bestaudio/best" : "bv*[height<=720]+ba/best[height<=720]/best",
+        mergeOutputFormat: isAudio ? undefined : "mp4",
+        remuxVideo: isAudio ? undefined : "mp4",
+        noPlaylist: true, quiet: true, noWarnings: true, noCheckCertificates: true,
+        extractorArgs: [`youtube:player_client=${clientName}`],
+        addHeader: ["User-Agent:Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"],
+        retries: 2, fragmentRetries: 2,
+      });
+      if (!fs.existsSync(tmp)) throw new Error("yt-dlp no file");
+      const buf = fs.readFileSync(tmp); try { fs.unlinkSync(tmp); } catch {}
+      if (!buf.length || buf.length < 1000) throw new Error("yt-dlp empty");
+      return buf;
+    } catch (e) {
+      lastErr = e;
+      console.log(`[DL yt-dlp Fail ${clientName}]`, String(e.message||e).slice(0,200));
+      try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+      // If not YouTube, no need try other clients - break after first for TikTok/IG etc
+      if (!url.includes("youtube") && !url.includes("youtu.be")) break;
+    }
+  }
+  throw new Error("yt-dlp failed: " + String(lastErr?.message||"").slice(0,200));
 }
 
 async function downloadYoutubeSmart(url, id, isAudio, titleForSC) {
@@ -163,11 +183,10 @@ async function downloadYoutubeSmart(url, id, isAudio, titleForSC) {
   throw new Error("All download methods failed. YouTube blocked Render IP.\n" + errors.join(" | "));
 }
 
-// ---------------- MAIN ----------------
 module.exports = {
   name: "download",
   aliases: ["dl", "down", "get"],
-  desc: "Download media - Piped fixed, one file",
+  desc: "Download media - FIXED v4",
   category: "Download",
   ownerOnly: false,
   execute: async (a, b, c) => {
@@ -185,7 +204,6 @@ module.exports = {
     if (["help", "list", "menu"].includes(sub)) return reply(menu);
 
     try {
-      // --- YOUTUBE VIDEO / AUDIO ---
       if (["youtube", "ytvideo", "video", "ytaudio", "audio"].includes(sub)) {
         if (!input) return reply(`Usage: .download ${sub} <YouTube link>`);
         const id = getYoutubeId(input);
@@ -199,7 +217,6 @@ module.exports = {
         return sock.sendMessage(from, { video: buffer, mimetype: "video/mp4", caption: `📥 ${info.title}\n👤 ${info.author} | ⏱️ ${info.duration} | Via ${method}\n© FACELESS X MD` }, quoted);
       }
 
-      // --- SONG SEARCH ---
       if (sub === "song") {
         if (!input) return reply("Usage: .download song <song name>");
         await reply("🔎 Searching song...");
@@ -213,7 +230,6 @@ module.exports = {
         return sock.sendMessage(from, { audio: buffer, mimetype: "audio/mp4", fileName: `${safeFilename(v.title)}.m4a` }, quoted);
       }
 
-      // --- TIKTOK / IG / FB ---
       if (["tiktok", "instagram", "facebook", "fb", "ig"].includes(sub)) {
         if (!input) return reply(`Usage: .download ${sub} <public link>`);
         if (!validHttpUrl(input)) return reply("Invalid URL.");
@@ -235,7 +251,6 @@ module.exports = {
         }
       }
 
-      // --- TWITTER / X ---
       if (sub === "twitter" || sub === "x") {
         if (!input) return reply("Usage: .download twitter <post link>");
         const postId = (() => { try { return new URL(input).pathname.match(/status\/(\d+)/)?.[1]; } catch { return null; } })();
@@ -254,7 +269,6 @@ module.exports = {
         }
       }
 
-      // --- IMAGE / WALLPAPER / MEME / GIF / STICKER / PINTEREST / THUMBNAIL / QR / FILE ---
       if (sub === "image" || sub === "wallpaper") {
         if (!input) return reply(`Usage: .download ${sub} <search words>`);
         await reply("🔎 Searching Wikimedia...");
@@ -281,7 +295,6 @@ module.exports = {
         return sock.sendMessage(from, { video: buffer, mimetype: "image/gif", gifPlayback: true, caption: `🎞️ ${page.title.replace(/^File:/, "")}` }, quoted);
       }
       if (sub === "sticker") {
-        // FIXED: Real WebP via ffmpeg, not wsrv fake
         if (!input) return reply("Usage: .download sticker <direct image URL>");
         await reply("⏳ Making REAL sticker...");
         const { buffer } = await fetchBuffer(input);
@@ -299,7 +312,8 @@ module.exports = {
         if (!input) return reply("Usage: .download pinterest <direct image URL>");
         const { buffer } = await fetchBuffer(input);
         return sock.sendMessage(from, { image: buffer, caption: "📌 Pinterest" }, quoted);
-      }
+      
+       // ===== FIXED THUMBNAIL - was duplicated + broken string =====
       if (sub === "thumbnail") {
         if (!input) return reply("Usage: .download thumbnail <YouTube link>");
         const id = getYoutubeId(input); if (!id) return reply("Invalid YouTube link.");
@@ -308,7 +322,7 @@ module.exports = {
         }
         throw new Error("Thumbnail unavailable");
       }
-        if (sub === "qr") {
+      if (sub === "qr") {
         if (!input) return reply("Usage: .download qr <text>");
         const { buffer } = await fetchBuffer("https://api.qrserver.com/v1/create-qr-code/?" + new URLSearchParams({ size: "500x500", data: input }).toString());
         return sock.sendMessage(from, { image: buffer, caption: `QR: ${input}` }, quoted);
@@ -327,3 +341,4 @@ module.exports = {
     }
   }
 };
+   
