@@ -1,9 +1,44 @@
 "use strict";
-// Commands/group/automute.js - .automute 10m / .automute 10h / .automute 10s
-// Auto Mute - mute now, auto open after time
-// FACELESS TECH - 2348071569915 | 2348122029123
+// Commands/group/automute.js - .automute 10m / 10h / 10s - FIXED LID/JID
+// Bot was admin but code dey check LID vs JID, so e fail.
 
-function digits(v) { return String(v || "").split(":")[0].replace(/@.*$/, "").replace(/\D/g, ""); }
+function norm(v) {
+  if (!v) return "";
+  let s = String(v).trim();
+  if (s.includes(":")) s = s.split(":")[0];
+  s = s.replace(/@.*$/, "");
+  return s.replace(/\D/g, "");
+}
+
+function getBotIds(sock) {
+  const ids = new Set();
+  const u = sock?.user || {};
+  for (const raw of [u.id, u.lid, u.jid, u.phoneNumber, sock?.authState?.creds?.me?.id, sock?.authState?.creds?.me?.lid]) {
+    const n = norm(raw);
+    if (n) ids.add(n);
+  }
+  return [...ids].filter(Boolean);
+}
+
+function getSenderIds(sender, m) {
+  const ids = new Set();
+  for (const raw of [sender, m?.sender, m?.key?.participant, m?.key?.participantAlt, m?.key?.remoteJidAlt]) {
+    const n = norm(raw);
+    if (n) ids.add(n);
+  }
+  return [...ids].filter(Boolean);
+}
+
+function matchParticipant(p, ids) {
+  if (!p || !ids.length) return false;
+  const pIds = [p.id, p.lid, p.phoneNumber, p.jid].map(norm).filter(Boolean);
+  return pIds.some(pid => ids.includes(pid));
+}
+
+function isAdminParticipant(p) {
+  if (!p) return false;
+  return p.admin === "admin" || p.admin === "superadmin" || p.isAdmin === true || p.isSuperAdmin === true;
+}
 
 function parseTime(str) {
   if (!str) return null;
@@ -23,7 +58,7 @@ function parseTime(str) {
 module.exports = {
   name: "automute",
   aliases: ["muteauto", "autoclose", "timedmute", "mute"],
-  desc: "Auto mute group for time, auto open after",
+  desc: "Auto mute group for time, auto open after - FIXED LID/JID",
   category: "Group",
   ownerOnly: false,
   execute: async (a, b, c) => {
@@ -57,26 +92,35 @@ module.exports = {
     const parsed = parseTime(timeStr);
     if (!parsed || parsed.ms < 5000) return reply("❌ Invalid time.\n\nUse: .automute 10s | .automute 10m | .automute 10h\nMin: 5s");
 
-    // Admin check
+    // ===== FIXED ADMIN CHECK - LID + JID + phone =====
     let isAdmin = false;
     let groupName = "This Group";
     try {
       const meta = await sock.groupMetadata(from);
       groupName = meta.subject || groupName;
-      const me = digits(sender || m?.sender || m?.key?.participant);
-      const botId = digits(sock.user?.id);
-      const p = meta.participants.find(x => digits(x.id) === me || digits(x.lid) === me || digits(x.phoneNumber) === me);
-      if (p?.admin === "admin" || p?.admin === "superadmin") isAdmin = true;
-      if (["2348071569915", "2348122029123"].includes(me)) isAdmin = true;
-      const botP = meta.participants.find(x => digits(x.id) === botId || digits(x.lid) === botId);
-      if (!botP || (botP.admin !== "admin" && botP.admin !== "superadmin")) {
-        return reply("❌ Bot must be Admin to mute group.");
+
+      const botIds = getBotIds(sock);
+      const senderIds = getSenderIds(sender, m);
+      console.log("[AUTOMUTE] Bot IDs:", botIds, "| Sender IDs:", senderIds);
+
+      const p = meta.participants.find(x => matchParticipant(x, senderIds));
+      if (isAdminParticipant(p)) isAdmin = true;
+      if (senderIds.some(id => ["2348071569915", "2348122029123"].includes(id))) isAdmin = true;
+      if (["2348071569915", "2348122029123"].some(n => String(sender || "").includes(n))) isAdmin = true;
+
+      const botP = meta.participants.find(x => matchParticipant(x, botIds));
+      console.log("[AUTOMUTE] Bot participant found:", !!botP, "admin:", botP?.admin, "id:", botP?.id, "lid:", botP?.lid);
+      if (!botP || !isAdminParticipant(botP)) {
+        return reply("❌ Bot must be Admin to mute group.\n\nIf bot don be admin already, remove bot and add am again - WhatsApp LID go refresh.");
       }
-    } catch { return reply("❌ No fit load group info."); }
+    } catch (e) {
+      console.error("[AUTOMUTE META]", e);
+      return reply("❌ No fit load group info.");
+    }
     if (!isAdmin) return reply("🔒 *GROUP ADMIN ONLY*\n\nOnly admin fit use automute.");
 
     try {
-      await sock.groupSettingUpdate(from, "announcement"); // mute - only admins fit talk
+      await sock.groupSettingUpdate(from, "announcement");
 
       await reply(
         `🔇 *GROUP MUTED*\n\n` +
@@ -89,7 +133,6 @@ module.exports = {
         `🏢 FACELESS TECH`
       );
 
-      // Auto unmute after time
       setTimeout(async () => {
         try {
           await sock.groupSettingUpdate(from, "not_announcement");
