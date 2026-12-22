@@ -1,230 +1,342 @@
 "use strict";
-// FACELESS X MD - CHATBOT V3 FIXED
-// DM = OFF until .chatbot on | Group = OFF until .chatbot on + TAG ONLY
-// Human-like style, Rules + Voice Note human voice
-// GROQ_API_KEY from Render Env - no key in code
+// ============================================================
+// FACELESS X MD - CHATBOT V4 FINAL
+// ONLY FILE NEEDED: Commands/chatbot.js
+// FIXES:
+// 1. NO more "what up / lol" - stays on topic (project / gist / subject)
+// 2. Real FEMALE voice note only - Joanna / Amy / Emma / Aria, no male voices
+// 3. DM = reply all | GC = TAG ONLY
+// 4. Rules & Regulations enforced
+// 5. Controls per chat: .chatbot on / off / voice / topic / status
+// GROQ_API_KEY from Render Env only
+// ============================================================
 
 const axios = require("axios");
 const fs = require("fs");
 const path = require("path");
 
-function getKey(){ return process.env.GROQ_API_KEY || ""; }
-function digits(v){ return String(v||"").split(":")[0].replace(/\D/g,""); }
+// ---------------- 1. CONFIG ----------------
+function getKey() { return process.env.GROQ_API_KEY || ""; }
+function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
 
-const FILE = path.join("./database","chatbot.json");
-const STYLE_FILE = path.join("./database","chatbot-style.json");
-const MEMORY_FILE = path.join("./database","chatbot-memory.json");
-const STICKER_DIR = path.join("./database","owner-stickers");
-const VOICE_DIR = path.join("./database","owner-voice");
+const FILE = path.join("./database", "chatbot.json");
+const MEMORY_FILE = path.join("./database", "chatbot-memory.json");
 const MODELS = [process.env.GROQ_MODEL || "openai/gpt-oss-20b", "openai/gpt-oss-20b", "qwen/qwen3-32b"];
 
-function loadJson(f,def){ try{ if(fs.existsSync(f)) return JSON.parse(fs.readFileSync(f,"utf8")); }catch{} return def; }
-function saveJson(f,d){ fs.mkdirSync(path.dirname(f),{recursive:true}); fs.writeFileSync(f, JSON.stringify(d,null,2)); }
-function load(){ return loadJson(FILE, {}); }
-function save(d){ saveJson(FILE,d); }
+// FEMALE VOICES ONLY - no Brian / Matthew
+const FEMALE_VOICES = ["Joanna", "Amy", "Emma", "Aria", "Kendra", "Salli"];
 
-// --- FIXED CONTROL: DM and Group BOTH OFF by default. Only .chatbot on turns ON ---
-function getCfg(chat, db){
-  if(typeof db[chat]==="object") return { on:false, voice:false, mimic:true, ...db[chat] };
-  // Old format: if it was true/false, respect it, else OFF
-  if(typeof db[chat]==="boolean") return { on:db[chat], voice:false, mimic:true };
-  return { on:false, voice:false, mimic:true };
+function loadJson(f, def) { try { if (fs.existsSync(f)) return JSON.parse(fs.readFileSync(f, "utf8")); } catch {} return def; }
+function saveJson(f, d) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(d, null, 2)); }
+function load() { return loadJson(FILE, {}); }
+function save(d) { saveJson(FILE, d); }
+
+// ---------------- 2. CONTROL - Per Chat ----------------
+// DM and GC BOTH OFF by default. Only .chatbot on turns ON for that chat.
+function getCfg(chat, db) {
+  if (typeof db[chat] === "object") return { on: false, voice: false, topic: "", ...db[chat] };
+  if (typeof db[chat] === "boolean") return { on: db[chat], voice: false, topic: "" };
+  return { on: false, voice: false, topic: "" };
 }
-function setCfg(chat, db, patch){ const cur=getCfg(chat,db); db[chat]={...cur,...patch}; save(db); }
+function setCfg(chat, db, patch) { const cur = getCfg(chat, db); db[chat] = { ...cur, ...patch }; save(db); }
 
-function learnStyle(t){
-  if(!t || t.length<3 || t.length>300) return;
-  if(t.startsWith(".")||t.startsWith("/")||t.startsWith("!")) return;
-  const s=loadJson(STYLE_FILE,{samples:[],words:{},laugh:"lol",emojiStyle:"low"});
-  s.samples.push(t); if(s.samples.length>80) s.samples=s.samples.slice(-80);
-  if(/lmao|lmfao/i.test(t)) s.laugh="lmao"; else if(/lol/i.test(t)) s.laugh="lol"; else if(/😂/.test(t)) s.laugh="😂";
-  for(const w of t.toLowerCase().split(/\s+/)){ if(w.length>3) s.words[w]=(s.words[w]||0)+1; }
-  saveJson(STYLE_FILE,s);
+// ---------------- 3. TOPIC MEMORY - Stay On Topic ----------------
+// Memory shape: { topic, history: [{role, text}] }
+function getMemory(chat) { return loadJson(MEMORY_FILE, {})[chat] || { topic: "", history: [] }; }
+function saveMemory(chat, mem) { const all = loadJson(MEMORY_FILE, {}); all[chat] = mem; saveJson(MEMORY_FILE, all); }
+
+function detectTopic(text, currentTopic) {
+  const lower = text.toLowerCase();
+  // "explain what is photosynthesis" / "my project on..." / "gist about..."
+  const m = lower.match(/(?:explain what is|what is|explain|project on|project about|gist about|gist on|talk about|discuss|subject|topic)\s*:?\s*(.+)/);
+  if (m && m[1] && m[1].length > 2 && m[1].length < 100) {
+    return m[1].replace(/please|pls|abeg/gi, "").trim().slice(0, 80);
+  }
+  // If user says "continue / more / and then" - keep old topic
+  if (/^(continue|more|and then|go on|next|explain more|tell me more)/i.test(lower)) return currentTopic;
+  return currentTopic;
 }
-function getStylePrompt(){
-  const s=loadJson(STYLE_FILE,{samples:[],words:{}});
-  if(!s.samples.length) return "Talk like a cool Nigerian youth on WhatsApp, plain English, casual, short, not robot.";
-  const top=Object.entries(s.words).sort((a,b)=>b[1]-a[1]).slice(0,12).map(x=>x[0]).join(", ");
-  const ex=s.samples.slice(-10).map(x=>`"${x}"`).join("\n");
-  return `OWNER STYLE - COPY VIBE ONLY:\nCommon words: ${top}\nLaugh: ${s.laugh}\nExamples:\n${ex}\nRULE: If owner short, you short. If owner no emoji, you no emoji.`;
+function addMemory(chat, role, text) {
+  const mem = getMemory(chat);
+  mem.history.push({ role, text: String(text).slice(0, 250) });
+  if (mem.history.length > 20) mem.history = mem.history.slice(-20);
+  saveMemory(chat, mem);
 }
-function getMemory(chat){ return loadJson(MEMORY_FILE,{})[chat]||[]; }
-function addMemory(chat,role,text){ const mem=loadJson(MEMORY_FILE,{}); if(!mem[chat]) mem[chat]=[]; mem[chat].push({role,text:String(text).slice(0,200)}); if(mem[chat].length>20) mem[chat]=mem[chat].slice(-20); saveJson(MEMORY_FILE,mem); }
-function getOwnerStickers(){ try{ fs.mkdirSync(STICKER_DIR,{recursive:true}); return fs.readdirSync(STICKER_DIR).filter(f=>f.endsWith(".webp")).map(f=>path.join(STICKER_DIR,f)); }catch{ return []; } }
-function getOwnerVoices(){ try{ fs.mkdirSync(VOICE_DIR,{recursive:true}); return fs.readdirSync(VOICE_DIR).filter(f=>f.endsWith(".ogg")||f.endsWith(".mp3")).map(f=>path.join(VOICE_DIR,f)); }catch{ return []; } }
 
-// --- HUMAN REPLY + RULES & REGULATIONS ---
-async function humanReply(userText, userName, chat){
-  const key=getKey(); if(!key) throw new Error("NO_GROQ_KEY");
-  const style=getStylePrompt();
-  const hist=getMemory(chat);
-  const memPrompt = hist.length ? `\nPAST CHAT:\n${hist.map(h=>`${h.role}: ${h.text}`).join("\n")}` : "";
-  const system = `You are FACELESS X MD, a WhatsApp chatbot assistant for Faceless. You talk like a real human friend on WhatsApp, NOT like a robot assistant.
+// ---------------- 4. AI REPLY - Stay On Topic, No "what up / lol" ----------------
+async function humanReply(userText, userName, chat) {
+  const key = getKey();
+  if (!key) throw new Error("NO_GROQ_KEY");
 
-${style}
+  const mem = getMemory(chat);
+  const topic = detectTopic(userText, mem.topic);
+  if (topic !== mem.topic) { mem.topic = topic; saveMemory(chat, mem); }
+
+  const memPrompt = mem.history.length
+    ? `\nPAST CHAT (stay on this):\n${mem.history.map(h => `${h.role}: ${h.text}`).join("\n")}`
+    : "";
+
+  const system =
+`You are FACELESS X MD chatbot, a real human friend on WhatsApp. You talk like a smart Nigerian youth, NOT a robot.
+
+CURRENT TOPIC: "${topic || "none yet - ask user what topic/project they want"}"
 ${memPrompt}
 
-STYLE RULES:
-- Plain English only. No "Hello! How can I assist", "As an AI", "Great question", "Certainly", "Feel free to ask".
-- Short: 1-2 lines most times. Max 3 lines. No essay, no bullet list unless user begs for list.
-- Contractions: I'm, you're, don't, can't, gonna. Use owner's laugh style.
-- 0-1 emoji max. Most replies NO emoji.
-- Hi -> "hey, what's up?" / "heyy you good?"
-- Don't know -> "hmm not sure tbh"
-- Vary replies, don't repeat same phrase.
+STAY ON TOPIC RULES - MUST FOLLOW:
+1. If CURRENT TOPIC is set, EVERY reply must be about THAT topic. Do NOT jump to another topic.
+2. If user says "explain more / continue / more", continue SAME topic, do not start new gist.
+3. If user changes topic clearly ("new topic: ..."), then switch and remember new topic.
+4. If topic is project / gist / subject, give real explanation: what it is, why it matters, examples, steps. No fake gist.
+5. NEVER reply with only "what up", "what's up", "lol", "lmao", "sup", "hey lol", "haha". Those are BANNED as full replies.
+6. If user says "hi/hello", greet ONCE short ("hey, you good?") then ask about their topic/project. Never repeat greeting every message.
+7. Short: 1-3 lines most times. Only long if user says "explain well / in detail".
+8. Plain English + light Pidgin like user. No "As an AI", "Great question", "Certainly", "How can I assist".
+9. 0-1 emoji max. Most replies NO emoji.
+10. Vary replies, don't repeat same phrase.
 
 RULES & REGULATIONS - MUST FOLLOW:
-1. NO hacking, NO cracking, NO bypass, NO spam tools, NO boom/crash commands.
-2. NO illegal: no fraud, no fake documents, no drugs, no weapons.
-3. NO hate, NO harassment, NO sexual content, NO explicit stuff.
-4. NO leaking private info, NO passwords, NO OTP.
-5. If user asks illegal/harmful -> reply short human: "nah can't help with that one, let's talk something else." No lecture.
-6. If user asks "are you a bot / are you human?" -> be honest: "I'm Faceless chatbot, I just talk like him." NEVER claim you are the real human owner.
-7. Respect user, no insult even if user rude. Just say "lol calm down" and change topic.
-8. Educational purposes only. If unsure, say so.
+1. NO hacking, cracking, bypass, spam tools, boom/crash commands.
+2. NO illegal: no fraud, fake documents, drugs, weapons.
+3. NO hate, harassment, sexual / explicit content.
+4. NO leaking private info, passwords, OTP.
+5. If user asks illegal/harmful: reply short human: "nah can't help with that one, let's talk something else." No lecture, no long moral talk.
+6. If user asks "are you bot / human?": be honest: "I'm Faceless chatbot, I just talk like him." NEVER claim you are real human owner.
+7. Respect user. If user rude, say "lol calm down" ONCE then change topic - do not insult back.
+8. Educational purposes only. If unsure, say "hmm not sure tbh".
 
-User: ${userName||"friend"}.`;
+User: ${userName || "friend"}.`;
 
-  let last=null;
-  for(const model of [...new Set(MODELS)]){
-    try{
-      const r=await axios.post("https://api.groq.com/openai/v1/chat/completions",{model,messages:[{role:"system",content:system},{role:"user",content:userText}],temperature:0.9,max_tokens:200,top_p:0.95,frequency_penalty:0.5},{headers:{Authorization:`Bearer ${key}`,"Content-Type":"application/json"},timeout:20000});
-      let out=r.data?.choices?.[0]?.message?.content?.trim()||"";
-      if(!out) continue;
+  let last = null;
+  for (const model of [...new Set(MODELS)]) {
+    try {
+      const r = await axios.post("https://api.groq.com/openai/v1/chat/completions",
+        {
+          model,
+          messages: [{ role: "system", content: system }, { role: "user", content: userText }],
+          temperature: 0.7, max_tokens: 350, top_p: 0.95, frequency_penalty: 0.5,
+        },
+        { headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, timeout: 20000 });
+      let out = r.data?.choices?.[0]?.message?.content?.trim() || "";
+      if (!out) continue;
+      // SAFETY: If AI still returns only "what up / lol", fix it
+      const bad = /^(what'?s? up|what up|lol|lmao|sup|hey+|haha+)[\s!?.]*$/i;
+      if (bad.test(out)) {
+        out = topic
+          ? `We still dey on ${topic} — wetin you wan know about am again? Explain more or ask specific question.`
+          : `Hey, you good? Wetin be the topic / project you wan make we discuss?`;
+      }
       return out;
-    }catch(e){ last=e; const st=e.response?.status; if(st===401) throw new Error("INVALID_GROQ_KEY"); if(st===404) continue; if(st===429) throw new Error("GROQ_RATE_LIMIT"); }
+    } catch (e) {
+      last = e;
+      const st = e.response?.status;
+      if (st === 401) throw new Error("INVALID_GROQ_KEY");
+      if (st === 404) continue;
+      if (st === 429) throw new Error("GROQ_RATE_LIMIT");
+    }
   }
-  throw last||new Error("GROQ_ALL_FAILED");
+  throw last || new Error("GROQ_ALL_FAILED");
 }
 
-// --- VOICE NOTE - More human: Owner VN first, then human TTS voices ---
-async function sendVoiceReply(sock, from, m, text){
-  const voices=getOwnerVoices();
-  // If owner saved real VNs, use one for short replies - sounds 100% like owner
-  if(voices.length && text.length<35 && Math.random()<0.25){
-    const v=voices[Math.floor(Math.random()*voices.length)];
-    await sock.sendMessage(from,{audio:fs.readFileSync(v),mimetype:"audio/ogg; codecs=opus",ptt:true},{quoted:m});
+// ---------------- 5. FEMALE VOICE NOTE - REAL, NO MALE ----------------
+async function sendFemaleVoice(sock, from, m, text) {
+  // Clean for TTS: no markdown, no links, max 500 chars
+  const clean = String(text).replace(/[*_~`#]/g, "").replace(/https?:\/\/\S+/g, "").trim().slice(0, 500);
+  if (!clean) return false;
+  // Pick ONE female voice per message - stable, not random male
+  const voice = FEMALE_VOICES[Math.floor(Math.random() * FEMALE_VOICES.length)];
+  try {
+    // StreamElements TTS - female voices
+    const r = await axios.get(
+      `https://api.streamelements.com/kappa/v2/speech?voice=${voice}&text=${encodeURIComponent(clean)}`,
+      { responseType: "arraybuffer", timeout: 20000 }
+    );
+    const buf = Buffer.from(r.data);
+    if (buf.length < 500) throw new Error("TTS empty");
+    // ptt:true = VOICE NOTE, not normal audio
+    await sock.sendMessage(from, { audio: buf, mimetype: "audio/mpeg", ptt: true }, { quoted: m });
     return true;
-  }
-  // Human TTS - rotate voices so it doesn't sound same robot every time
-  const humanVoices=["Brian","Matthew","Joanna","Amy","Emma","Aria"];
-  const voice=humanVoices[Math.floor(Math.random()*humanVoices.length)];
-  try{
-    const r=await axios.get(`https://api.streamelements.com/kappa/v2/speech?voice=${voice}&text=${encodeURIComponent(text)}`,{responseType:"arraybuffer",timeout:20000});
-    await sock.sendMessage(from,{audio:Buffer.from(r.data),mimetype:"audio/mpeg",ptt:true},{quoted:m});
-    return true;
-  }catch(e){ console.log("[VN FAIL]",e.message); return false; }
-}
-
-module.exports = {
-  name:"chatbot", aliases:["chat","cb","autochat"], desc:"Chatbot V3 - DM + Group control, Human, Rules, Voice", category:"AI", ownerOnly:false,
-  load, save, humanReply,
-
-  onMessage: async (ctx) => {
-    try{
-      const {sock,m,from,sender,text,isOwner}=ctx||{};
-      if(!sock||!m) return false;
-      if(m.key?.fromMe) return false;
-      const isGroup=from?.endsWith("@g.us");
-      const isDM=from?.endsWith("@s.whatsapp.net")||from?.endsWith("@lid");
-      const db=load(); const cfg=getCfg(from,db);
-
-      const senderIsOwner = isOwner || digits(sender)===digits(sock.user?.id) || digits(sender)===digits(sock.user?.lid);
-      if(senderIsOwner && text && !text.startsWith(".")) learnStyle(text);
-
-      // Save owner sticker / VN sent to bot DM
-      if(m.message?.stickerMessage && senderIsOwner){
-        try{ fs.mkdirSync(STICKER_DIR,{recursive:true}); const buf=await sock.downloadMediaMessage(m); if(buf) fs.writeFileSync(path.join(STICKER_DIR,`sticker_${Date.now()}.webp`),buf); }catch{}
-        return true;
-      }
-      if(m.message?.audioMessage && senderIsOwner && isDM){
-        try{ fs.mkdirSync(VOICE_DIR,{recursive:true}); const buf=await sock.downloadMediaMessage(m); if(buf){ fs.writeFileSync(path.join(VOICE_DIR,`voice_${Date.now()}.ogg`),buf); await sock.sendMessage(from,{text:"got your VN, saved am. i go use your voice style"}, {quoted:m}); } }catch{}
-        return true;
-      }
-
-      if(!getKey()) return false;
-      if(!text && !m.message?.stickerMessage) return false;
-      const prefix=globalThis.botPrefix||".";
-      if(text && text.trim().startsWith(prefix)) return false;
-      if(!isGroup && !isDM) return false;
-
-      // --- FIXED CONTROL ---
-      // DM: must be ON via .chatbot on, else NO reply
-      // Group: must be ON via .chatbot on, AND must tag bot
-      if(!cfg.on) return false;
-
-      if(isGroup){
-        const ctxInfo=m.message?.extendedTextMessage?.contextInfo||m.message?.imageMessage?.contextInfo||{};
-        const mentioned=ctxInfo.mentionedJid||[];
-        const botIds=[digits(sock.user?.id),digits(sock.user?.lid)].filter(Boolean);
-        const tagged=mentioned.some(j=>botIds.includes(digits(j)));
-        const replyToBot=ctxInfo.participant && botIds.includes(digits(ctxInfo.participant));
-        const saidFaceless=/faceless/i.test(text||"");
-        if(!tagged && !replyToBot && !saidFaceless) return false;
-      }
-
-      let userName="friend";
-      try{ if(isGroup){ const meta=await sock.groupMetadata(from); const p=meta.participants.find(x=>digits(x.id)===digits(sender)||digits(x.lid)===digits(sender)); userName=p?.notify||m.pushName||"friend"; } else userName=m.pushName||"friend"; }catch{ userName=m.pushName||"friend"; }
-
-      if(m.message?.stickerMessage){
-        const list=getOwnerStickers();
-        if(list.length){ await sock.sendMessage(from,{sticker:fs.readFileSync(list[Math.floor(Math.random()*list.length)])},{quoted:m}); return true; }
-      }
-      const inputText=text||"sent a sticker";
-      addMemory(from,"user",inputText);
-      try{ await sock.sendPresenceUpdate("composing",from); }catch{}
-      await new Promise(r=>setTimeout(r, 700+Math.random()*1000));
-      const replyText=await humanReply(inputText,userName,from);
-      addMemory(from,"bot",replyText);
-      await new Promise(r=>setTimeout(r, Math.min(800+replyText.length*12,2500)));
-      try{ await sock.sendPresenceUpdate("paused",from); }catch{}
-
-      const wantVN = cfg.voice || /send (vn|voice|voice note)|voice note/i.test(inputText);
-      if(wantVN){
-        const ok=await sendVoiceReply(sock,from,m,replyText);
-        if(ok) return true;
-      }
-      await sock.sendMessage(from,{text:replyText},{quoted:m});
+  } catch (e) {
+    console.log("[VN FAIL - Female TTS]", e.message);
+    // Fallback: Google TTS - also female for en
+    try {
+      const chunk = clean.slice(0, 180);
+      const r2 = await axios.get(
+        `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&q=${encodeURIComponent(chunk)}`,
+        { responseType: "arraybuffer", timeout: 20000, headers: { "User-Agent": "Mozilla/5.0" } }
+      );
+      const buf2 = Buffer.from(r2.data);
+      if (buf2.length < 500) return false;
+      await sock.sendMessage(from, { audio: buf2, mimetype: "audio/mpeg", ptt: true }, { quoted: m });
       return true;
-    }catch(e){ console.log("[CHATBOT ERROR]",e.message); return false; }
-  },
+    } catch (e2) { console.log("[VN FAIL - Google]", e2.message); return false; }
+  }
+}
 
-  execute: async (a,b,c) => {
-    let sock,m,args,from,sender,reply,isOwner;
-    if(a && a.sock){ ({sock,m,args=[],from,sender,reply,isOwner}=a); }
-    else { sock=a; m=b; const ctx=c||{}; args=ctx.args||[]; from=ctx.from||m?.chat||m?.from; sender=ctx.sender||m?.sender; reply=ctx.reply||m?.reply; isOwner=ctx.isOwner; }
-    if(!reply) reply=async(t)=>await sock.sendMessage(from,{text:t},{quoted:m});
-    const sub=(args[0]||"status").toLowerCase();
-    const db=load(); const cfg=getCfg(from,db);
-    const isGroup=from?.endsWith("@g.us");
+// ---------------- 6. AUTO-REPLY - DM + GC TAG ONLY ----------------
+async function onMessage(ctx) {
+  try {
+    const { sock, m, from, sender, text, isOwner } = ctx || {};
+    if (!sock || !m) return false;
+    if (m.key?.fromMe) return false;
 
-    if(["on","off"].includes(sub)){
-      // Group: only admin/owner can turn on/off
-      if(isGroup){
-        let isAdmin=false;
-        try{ const meta=await sock.groupMetadata(from); const p=meta.participants.find(x=>digits(x.id)===digits(sender)||digits(x.lid)===digits(sender)); if(p && (p.admin==="admin"||p.admin==="superadmin")) isAdmin=true; }catch{}
-        if(!isAdmin && !isOwner) return reply("only group admins fit turn chatbot on/off for this group.");
+    const isGroup = from?.endsWith("@g.us");
+    const isDM = !isGroup;
+    const db = load();
+    const cfg = getCfg(from, db);
+
+    // Ignore commands
+    const prefix = globalThis.botPrefix || ".";
+    if (text && text.trim().startsWith(prefix)) return false;
+    if (!text) return false;
+    if (!getKey()) return false;
+
+    // CONTROL: Must be ON, else NO reply
+    if (!cfg.on) return false;
+
+    // GC: TAG ONLY - no tag, no reply. This stops spam.
+    if (isGroup) {
+      const ctxInfo = m.message?.extendedTextMessage?.contextInfo || m.message?.imageMessage?.contextInfo || {};
+      const mentioned = ctxInfo.mentionedJid || [];
+      const botIds = [digits(sock.user?.id), digits(sock.user?.lid)].filter(Boolean);
+      const tagged = mentioned.some(j => botIds.includes(digits(j)));
+      // Reply to bot's message also counts as tag
+      const replyToBot = ctxInfo.participant && botIds.includes(digits(ctxInfo.participant));
+      if (!tagged && !replyToBot) return false;
+    }
+    // DM: reply to every message (if ON) - no tag needed
+
+    let userName = m.pushName || "friend";
+    try {
+      if (isGroup) {
+        const meta = await sock.groupMetadata(from);
+        const p = meta.participants.find(x => digits(x.id) === digits(sender) || digits(x.lid) === digits(sender));
+        if (p?.notify) userName = p.notify;
       }
-      setCfg(from,db,{on:sub==="on"});
-      return reply(sub==="on" ? "chatbot is ON ✅\n\nDM: i go reply everything.\nGroup: i go reply ONLY when you tag me.\n\n.chatbot voice on = VN replies" : "chatbot is OFF for this chat. I no go reply again until you do .chatbot on");
+    } catch {}
+
+    addMemory(from, "user", text);
+    try { await sock.sendPresenceUpdate("composing", from); } catch {}
+    await new Promise(r => setTimeout(r, 600 + Math.random() * 800));
+
+    const replyText = await humanReply(text, userName, from);
+    addMemory(from, "bot", replyText);
+
+    try { await sock.sendPresenceUpdate("paused", from); } catch {}
+
+    // Voice note? Only if user asked OR voice ON + user said "voice note"
+    const wantsVN = cfg.voice && /voice note|voice-note|send vn|do vn|vn please/i.test(text);
+    if (wantsVN) {
+      const ok = await sendFemaleVoice(sock, from, m, replyText);
+      if (ok) return true;
     }
-    if(sub==="voice"){ const v=(args[1]||"on").toLowerCase(); setCfg(from,db,{voice:v==="on"}); return reply(v==="on" ? "voice note replies ON 🎙️\ni go send VN like human sometimes." : "voice note replies OFF."); }
-    if(sub==="mimic"){ const v=(args[1]||"on").toLowerCase(); setCfg(from,db,{mimic:v==="on"}); return reply(`mimic ${v==="on"?"ON - i go talk like you":"OFF"}`); }
-    if(sub==="forget"){ const mem=loadJson(MEMORY_FILE,{}); delete mem[from]; saveJson(MEMORY_FILE,mem); return reply("forgot everything for this chat. fresh start."); }
-    if(sub==="vn"){
-      if(!getKey()) return reply("no GROQ key - check Render Env GROQ_API_KEY");
-      const out=await humanReply(args.slice(1).join(" ")||"hey", m.pushName||"friend", from);
-      const ok=await sendVoiceReply(sock,from,m,out);
-      return ok ? reply(`sent VN: "${out}"`) : reply(out);
+    await sock.sendMessage(from, { text: replyText }, { quoted: m });
+    return true;
+  } catch (e) { console.log("[CHATBOT ERROR]", e.message); return false; }
+}
+
+// ---------------- 7. COMMANDS - Controls ----------------
+module.exports = {
+  name: "chatbot",
+  aliases: ["chat", "cb", "autochat"],
+  desc: "Chatbot V4 - DM + GC Tag Only, Topic Memory, Female VN, Rules",
+  category: "AI",
+  ownerOnly: false,
+  load, save, humanReply, onMessage,
+
+  execute: async (a, b, c) => {
+    let sock, m, args, from, sender, reply, isOwner;
+    if (a && a.sock) ({ sock, m, args = [], from, sender, reply, isOwner } = a);
+    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; reply = ctx.reply || m?.reply; isOwner = ctx.isOwner; }
+    if (!reply) reply = async (t) => await sock.sendMessage(from, { text: t }, { quoted: m });
+
+    const sub = (args[0] || "status").toLowerCase();
+    const rest = args.slice(1).join(" ").trim();
+    const db = load();
+    const cfg = getCfg(from, db);
+    const isGroup = from?.endsWith("@g.us");
+
+    // ----- ON / OFF -----
+    if (["on", "off"].includes(sub)) {
+      if (isGroup) {
+        let isAdmin = false;
+        try {
+          const meta = await sock.groupMetadata(from);
+          const p = meta.participants.find(x => digits(x.id) === digits(sender) || digits(x.lid) === digits(sender));
+          if (p && (p.admin === "admin" || p.admin === "superadmin")) isAdmin = true;
+        } catch {}
+        if (!isAdmin && !isOwner) return reply("Only group admins fit turn chatbot on/off for this group.");
+      }
+      setCfg(from, db, { on: sub === "on" });
+      return reply(sub === "on"
+        ? "chatbot is ON ✅\n\nDM: I go reply every message.\nGC: I go reply ONLY when you TAG me.\n\n.chatbot voice on = female VN replies\n.chatbot topic <topic> = stay on topic"
+        : "chatbot is OFF for this chat. I no go reply again until you do .chatbot on");
     }
-    if(sub==="status"){
-      const style=loadJson(STYLE_FILE,{samples:[]});
-      return reply(`chatbot V3 - human + rules + voice 🧑\n\nstatus: ${cfg.on?"ON ✅":"OFF ❌"}\nvoice: ${cfg.voice?"ON 🎙️":"OFF"}\ngroq: ${getKey()?"✅ Render Env":"❌ missing"}\nlearned: ${style.samples.length} msgs\nstickers: ${getOwnerStickers().length} | voices: ${getOwnerVoices().length}\n\n.chatbot on - DM/Group ON\n.chatbot off - OFF\n.chatbot voice on - VN replies\n.chatbot forget - clear memory\n.chatbot vn hello - force VN`);
+
+    // ----- VOICE -----
+    if (sub === "voice") {
+      const v = (args[1] || "on").toLowerCase();
+      setCfg(from, db, { voice: v === "on" });
+      return reply(v === "on" ? "female voice note ON 🎙️\nSay: 'Do voice note explain what is...' - I go send female VN." : "voice note OFF.");
     }
-    if(sub==="stickers") return reply(`stickers: ${getOwnerStickers().length}\nvoices: ${getOwnerVoices().length}\n\nsend sticker / VN to bot DM to add more.`);
-    const text=args.join(" ");
-    if(!text) return reply("chat with me: .chatbot hey what's up?");
-    if(!getKey()) return reply("no GROQ key in Render Env - add GROQ_API_KEY and restart");
-    try{ const out=await humanReply(text, m.pushName||"friend", from); return reply(out); }catch{ return reply("hmm glitch, try again."); }
+
+    // ----- TOPIC -----
+    if (sub === "topic") {
+      if (!rest) return reply("Usage: .chatbot topic photosynthesis\nBot go stay on that topic.");
+      const mem = getMemory(from);
+      mem.topic = rest; mem.history = [];
+      saveMemory(from, mem);
+      return reply(`📌 Topic set: *${rest}*\nBot go stay on this topic now. No jumping.`);
+    }
+
+    // ----- FORGET / CLEAR -----
+    if (sub === "forget" || sub === "clear") {
+      const all = loadJson(MEMORY_FILE, {});
+      delete all[from]; saveJson(MEMORY_FILE, all);
+      return reply("🧹 Forgotten. Fresh start. Tell me new topic.");
+    }
+
+    // ----- VN - Force female voice note -----
+    if (sub === "vn") {
+      if (!getKey()) return reply("No GROQ key - check Render Env GROQ_API_KEY");
+      const q = rest || "hey";
+      const out = await humanReply(q, m.pushName || "friend", from);
+      const ok = await sendFemaleVoice(sock, from, m, out);
+      return ok ? reply(`🎙️ Female VN sent: "${out}"`) : reply(out);
+    }
+
+    // ----- STATUS -----
+    if (sub === "status" || sub === "help") {
+      const mem = getMemory(from);
+      return reply(
+        `🤖 *CHATBOT V4 - Controls*\n\n` +
+        `Status: ${cfg.on ? "ON ✅" : "OFF ❌"}\n` +
+        `Voice: ${cfg.voice ? "ON 🎙️ Female" : "OFF"}\n` +
+        `Topic: ${mem.topic || "None - set with .chatbot topic <topic>"}\n` +
+        `Groq: ${getKey() ? "✅ Render Env" : "❌ Missing"}\n\n` +
+        `*Rules:*\n` +
+        `• DM: Reply every message (if ON)\n` +
+        `• GC: Reply ONLY when you TAG me\n` +
+        `• No illegal / hate / sexual / hacking\n` +
+        `• Bot go stay on your topic, no "what up / lol"\n\n` +
+        `*Commands:*\n` +
+        `.chatbot on / off\n` +
+        `.chatbot voice on / off\n` +
+        `.chatbot topic <topic>\n` +
+        `.chatbot vn <text> - force female VN\n` +
+        `.chatbot forget - clear memory\n` +
+        `.chatbot status\n\n` +
+        `*Voice Example:*\n` +
+        `Do voice note explain what is photosynthesis`
+      );
+    }
+
+    // ----- .chatbot <question> - Direct chat -----
+    const text = args.join(" ").trim();
+    if (!text) return reply("Chat with me: .chatbot hey, explain photosynthesis?");
+    if (!getKey()) return reply("No GROQ key in Render Env - add GROQ_API_KEY and restart");
+    try {
+      const out = await humanReply(text, m.pushName || "friend", from);
+      return reply(out);
+    } catch { return reply("hmm glitch, try again."); }
   }
 };
