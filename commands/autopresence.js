@@ -1,12 +1,12 @@
-// Commands/autopresence.js - .autopresence on/off - Works in DM + GROUP
+// Commands/autopresence.js - .autopresence on/off - DM + GROUP - SELF-ATTACH
 const fs = require("fs");
 const path = require("path");
 
 function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
-const FILE = path.join("./database", "auto.json");
+const FILE = path.join(__dirname, "..", "database", "auto.json");
 
 function load() { try { return JSON.parse(fs.readFileSync(FILE, "utf8")); } catch { return {}; } }
-function save(d) { fs.mkdirSync("./database", { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); }
+function save(d) { fs.mkdirSync(path.dirname(FILE), { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); }
 function isOn(chat, key) { const db = load(); return !!(db[chat]?.[key] || db["global"]?.[key]); }
 
 function getAllSenderIds(m, sender) {
@@ -45,33 +45,45 @@ function isAnyOwner(sock, m, sender, config) {
   return isPairedOwner(sock, ids) || isMainOwner(ids, config);
 }
 
-// ─── ENGINE INSIDE THIS FILE - No lib file needed ───
-let engineAttached = false;
-let presenceInterval = null;
+async function handleAutoPresence(sock, m, chat) {
+  try {
+    if (!sock || !m?.key || !chat) return false;
+    if (m.key.fromMe) return false;
+    if (!chat.endsWith("@g.us") && !chat.endsWith("@s.whatsapp.net")) return false;
+    if (!isOn(chat, "autopresence")) return false;
+    await sock.sendPresenceUpdate("available", chat);
+    return true;
+  } catch (e) {
+    console.log("[autopresence] failed:", e.message);
+    return false;
+  }
+}
+
+// SELF-ATTACH - Per-socket, survives reconnect, no global boolean
+const attachedSockets = new WeakSet();
+const intervals = new WeakMap();
 function attachEngine(sock) {
-  if (!sock || engineAttached) return;
-  engineAttached = true;
+  if (!sock || attachedSockets.has(sock)) return;
+  attachedSockets.add(sock);
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     try {
       if (type !== 'notify') return;
       for (const m of messages) {
         try {
-          if (!m?.message) continue;
-          const from = m.key.remoteJid;
+          const from = m.key?.remoteJid;
           if (!from) continue;
-          if (!from.endsWith("@g.us") && !from.endsWith("@s.whatsapp.net")) continue;
-          if (m.key.fromMe) continue;
-          if (!isOn(from, "autopresence") && !isOn("global", "autopresence")) continue;
-          await sock.sendPresenceUpdate("available", from);
+          await handleAutoPresence(sock, m, from);
         } catch {}
       }
     } catch {}
   });
-  if (!presenceInterval) {
-    presenceInterval = setInterval(async () => {
-      try { if (isOn("global", "autopresence")) { await sock.sendPresenceUpdate("available"); } } catch {}
-    }, 30000);
-  }
+  // Keep-alive for global mode - one interval per socket
+  const iv = setInterval(async () => {
+    try {
+      if (isOn("global", "autopresence")) await sock.sendPresenceUpdate("available");
+    } catch {}
+  }, 30000);
+  intervals.set(sock, iv);
   console.log(`✅ AUTOPRESENCE ENGINE ATTACHED`);
 }
 
@@ -82,6 +94,8 @@ module.exports = {
   category: "Auto",
   ownerOnly: false,
   attachEngine,
+  handleAutoPresence,
+  isOn,
   onMessage: async (a, b) => { try { const sock = a?.sock || a; if (sock) attachEngine(sock); } catch {} },
 
   execute: async (a, b, c) => {
@@ -90,6 +104,8 @@ module.exports = {
     else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; isOwner = ctx.isOwner || m?.isOwner; config = ctx.config; reply = ctx.reply || m?.reply; }
     if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
     if (!config) config = { mainOwner: [] };
+    // SELF-ATTACH - Running the command once attaches the engine
+    attachEngine(sock);
 
     const chat = from;
     const isGroup = chat?.endsWith("@g.us");
@@ -118,21 +134,17 @@ module.exports = {
       return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *AUTOPRESENCE FAILED* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ *Usage*\n┃ ╼⟡ .autopresence on\n┃ ╼⟡ .autopresence off\n┃ ╼⟡ .autopresence on global\n┗━━━━━━━━━━━━━━━━━❍`);
     }
 
-    // ─── PERMISSION FIX: DM + GROUP ───
-    // Global = Main Owner only
     if (scope === "global") {
       const senderIds = getAllSenderIds(m, sender);
       if (!isOwner && !isMainOwner(senderIds, config)) {
         return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *OWNER ONLY* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ Only Main Owner can set global autopresence.\n┃ ╼⟡ 👑 You are not Main Owner\n┗━━━━━━━━━━━━━━━━━❍`);
       }
     }
-    // DM = Owner only (no admin in DM)
     else if (isDM) {
       if (!isAnyOwner(sock, m, sender, config)) {
         return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *OWNER ONLY* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ In DM, only bot owner can set autopresence.\n┃ ╼⟡ 👑 You are not owner\n┗━━━━━━━━━━━━━━━━━❍`);
       }
     }
-    // GROUP = Group Admin + Owner
     else if (isGroup) {
       if (m?.isAdmin !== true) {
         const { admins } = await getGroupAdmins(sock, chat);
