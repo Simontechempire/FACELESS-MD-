@@ -2,7 +2,8 @@
 // Commands/general/pair.js - .pair - ONLY pair link, no sub
 // FACELESS TECH - 2348071569915 | 2348122029123
 
-const PAIR_URL = "https://faceless-multiple-md.onrender.com";
+const PAIR_URL = "ht
+  "http://faceless.ceaser.dpdns.org";
 
 module.exports = {
   name: "pair",
