@@ -1,10 +1,8 @@
-// Commands/autoreact.js - .autoreact on/off + 100 emojis - FIXED
+// Commands/autoreact.js - .autoreact on/off + 100 emojis - SELF-ATTACH, NO MAIN EDIT
 const fs = require("fs");
 const path = require("path");
 
 function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
-
-// FIX 2: Absolute path, works no matter where you start the bot from
 const FILE = path.join(__dirname, "..", "database", "auto.json");
 
 function load() { try { return JSON.parse(fs.readFileSync(FILE, "utf8")); } catch { return {}; } }
@@ -22,10 +20,8 @@ function getChatEmoji(chat) {
   return db[chat]?.autoreactEmoji || db["global"]?.autoreactEmoji || null;
 }
 
-// FIX 3: Strict emoji check - must be ONLY emoji, no numbers / letters
 function isSingleEmoji(str) {
   if (!str || typeof str !== "string") return false;
-  // Remove variation selectors / ZWJ, must leave 1 emoji grapheme
   const cleaned = str.replace(/[\uFE0F\u200D]/g, "");
   return /^\p{Extended_Pictographic}$/u.test(cleaned);
 }
@@ -66,16 +62,15 @@ function isAnyOwner(sock, m, sender, config) {
   return isPairedOwner(sock, ids) || isMainOwner(ids, config);
 }
 
-// FIX 1: REAL ENGINE HOOK - This is what was missing
-// Call this from lib/auto-engine.js on EVERY incoming message:
-// const autoreact = require("../Commands/autoreact.js");
-// await autoreact.handleAutoReact(sock, m, from);
 async function handleAutoReact(sock, m, chat) {
   try {
     if (!sock || !m || !chat) return false;
     if (!isOn(chat)) return false;
-    if (m.key?.fromMe) return false; // Do not react to own messages
+    if (m.key?.fromMe) return false;
     if (!m.key?.id) return false;
+    // Do not react to commands
+    const text = m.message?.conversation || m.message?.extendedTextMessage?.text || m.message?.imageMessage?.caption || "";
+    if (/^[./!]/.test(text.trim())) return false;
     const emoji = getChatEmoji(chat) || getRandomEmoji();
     await sock.sendMessage(chat, { react: { text: emoji, key: m.key } });
     return true;
@@ -85,13 +80,34 @@ async function handleAutoReact(sock, m, chat) {
   }
 }
 
+// SELF-ATTACH - No main handler edit needed
+const attachedSockets = new WeakSet();
+function attachEngine(sock) {
+  if (!sock || attachedSockets.has(sock)) return;
+  attachedSockets.add(sock);
+  sock.ev.on('messages.upsert', async ({ messages, type }) => {
+    try {
+      if (type !== 'notify') return;
+      for (const m of messages) {
+        try {
+          const from = m.key?.remoteJid;
+          if (!from) continue;
+          await handleAutoReact(sock, m, from);
+        } catch {}
+      }
+    } catch {}
+  });
+  console.log(`✅ AUTOREACT ENGINE ATTACHED`);
+}
+
 module.exports = {
   name: "autoreact",
   aliases: ["auto-react", "reactauto"],
   desc: "Auto react with 100 different emojis",
   category: "Auto",
   ownerOnly: false,
-  REACT_EMOJIS, getRandomEmoji, getChatEmoji, isOn, handleAutoReact, isSingleEmoji,
+  REACT_EMOJIS, getRandomEmoji, getChatEmoji, isOn, handleAutoReact, isSingleEmoji, attachEngine,
+  onMessage: async (a, b) => { try { const sock = a?.sock || a; if (sock) attachEngine(sock); } catch {} },
 
   execute: async (a, b, c) => {
     let sock, m, args, from, sender, isOwner, config, reply;
@@ -99,6 +115,8 @@ module.exports = {
     else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; isOwner = ctx.isOwner || m?.isOwner; config = ctx.config; reply = ctx.reply || m?.reply; }
     if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
     if (!config) config = { mainOwner: [] };
+    // SELF-ATTACH - Running the command once attaches the engine
+    attachEngine(sock);
 
     const chat = from;
     const action = (args[0] || "").toLowerCase();
