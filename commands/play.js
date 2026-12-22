@@ -1,12 +1,9 @@
+
 "use strict";
-// ============================================================
-// Commands/play.js - FACELESS X MD - PLAY MUSIC - FIXED v3 FINAL
+// Commands/play.js - FACELESS X MD - PLAY MUSIC - FIXED v4
 // ONE FILE ONLY
-// KEEP: Real pfp/thumbnail, title, artist, channel, duration, views, link, date
-// FIX: Download = Piped -> SoundCloud -> yt-dlp LAST
-// REMOVED: Deezer - na im dey send 30s preview. No preview again.
-// FULL AUDIO ONLY - <400KB file = rejected as preview/truncated
-// ============================================================
+// FIX: yt-dlp FIRST, SoundCloud via yt-dlp scsearch, Piped LAST (Piped instances dead)
+// FULL AUDIO ONLY - <150KB = rejected as preview/truncated
 
 const axios = require("axios");
 const fs = require("fs");
@@ -16,7 +13,7 @@ const ytdlp = require("yt-dlp-exec");
 const yts = require("yt-search");
 
 const MAX_SIZE = 80 * 1024 * 1024;
-const MIN_FULL_AUDIO = 400 * 1024; // 400KB - anything smaller na preview / truncated, reject am
+const MIN_FULL_AUDIO = 150 * 1024; // 150KB - 400KB was rejecting short songs
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36";
 const HEADERS = { "User-Agent": UA };
 
@@ -28,7 +25,6 @@ function getMime(ext) {
   return t[e] || "audio/mp4";
 }
 
-// ---------------- SEARCH - yt-search, no block ----------------
 async function ytSearch(query) {
   const res = await yts(query);
   const v = res.videos?.[0];
@@ -44,80 +40,75 @@ async function ytSearch(query) {
   };
 }
 
-// ---------------- DOWNLOAD 1: PIPED - YouTube mirror, bypass Render ----------------
-const PIPED = ["https://piped.video", "https://pipedapi.kavin.rocks", "https://pipedapi-libre.kavin.rocks", "https://pipedapi.adminforge.de", "https://pipedapi.leptons.xyz"];
+// Helper: Download with yt-dlp to temp file, return buffer
+async function ytdlpToBuffer(urlOrSearch, isSearch = false) {
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "faceless-"));
+  try {
+    const outTpl = path.join(tmpDir, "audio.%(ext)s");
+    const target = isSearch ? urlOrSearch : urlOrSearch;
+    await ytdlp(target, {
+      noWarnings: true,
+      noPlaylist: true,
+      noPart: true,
+      format: "bestaudio[ext=m4a]/bestaudio/best",
+      output: outTpl,
+      // FIX: android + ios + web clients, retries, no check-certificate issues on Render
+      extractorArgs: "youtube:player_client=android,ios,web",
+      retries: 3,
+      fragmentRetries: 3,
+      // If yt-dlp is not in PATH on Render, yt-dlp-exec downloads its own binary
+      ...(isSearch ? { defaultSearch: "auto" } : {}),
+    });
+    const files = await fs.promises.readdir(tmpDir);
+    const f = files.find(x => x.startsWith("audio.") && !x.endsWith(".part") && !x.endsWith(".ytdl"));
+    if (!f) throw new Error("yt-dlp no file");
+    const fp = path.join(tmpDir, f);
+    const stat = await fs.promises.stat(fp);
+    if (!stat.size || stat.size < MIN_FULL_AUDIO) throw new Error("yt-dlp preview / too small - rejected");
+    if (stat.size > MAX_SIZE) throw new Error("File too big for WhatsApp (>80MB)");
+    const buf = await fs.promises.readFile(fp);
+    const ext = path.extname(f).slice(1) || "m4a";
+    return { buffer: buf, extension: ext, mimetype: getMime(ext) };
+  } finally { await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {}); }
+}
+
+// DOWNLOAD 1: yt-dlp YouTube - WORKS on Render
+async function downloadYtdlp(videoUrl) {
+  const r = await ytdlpToBuffer(videoUrl, false);
+  return { ...r, source: "YouTube FULL" };
+}
+
+// DOWNLOAD 2: SoundCloud via yt-dlp search - FIXED, no HTML scrape
+async function downloadSoundCloud(query) {
+  // yt-dlp can search SoundCloud directly: scsearch1:query
+  const r = await ytdlpToBuffer(`scsearch1:${query}`, true);
+  return { ...r, source: "SoundCloud FULL" };
+}
+
+// DOWNLOAD 3: Piped LAST - most instances dead, try only 2 that still respond
+const PIPED = ["https://piped.video", "https://pipedapi.kavin.rocks"];
 async function downloadPiped(videoId) {
   for (const base of PIPED) {
     try {
-      const r = await axios.get(`${base}/streams/${videoId}`, { timeout: 15000, headers: HEADERS });
+      const r = await axios.get(`${base}/streams/${videoId}`, { timeout: 10000, headers: HEADERS });
       const streams = r.data?.audioStreams || [];
       if (!streams.length) continue;
       streams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
       const dl = await axios.get(streams[0].url, { responseType: "arraybuffer", timeout: 60000, headers: HEADERS, maxContentLength: MAX_SIZE });
       const buf = Buffer.from(dl.data);
-      if (buf.length < MIN_FULL_AUDIO) continue; // PREVIEW / TRUNCATED - REJECT, no send
-      if (buf.length > 1000) return { buffer: buf, extension: "m4a", mimetype: getMime("m4a"), source: "Piped FULL" };
+      if (buf.length < MIN_FULL_AUDIO) continue;
+      return { buffer: buf, extension: "m4a", mimetype: getMime("m4a"), source: "Piped FULL" };
     } catch (e) { console.log("[PLAY Piped Fail]", base, e.message.slice(0, 80)); continue; }
   }
   throw new Error("Piped failed on all instances");
 }
 
-// ---------------- DOWNLOAD 2: SOUNDCLOUD - No YouTube block ----------------
-async function downloadSoundCloud(query) {
-  const r = await axios.get(`https://soundcloud.com/search/sounds?q=${encodeURIComponent(query)}`, { headers: HEADERS, timeout: 15000 });
-  const match = r.data.match(/soundcloud\.com\/[^"]+\/[^"\/\s]+/g);
-  if (!match) throw new Error("No SoundCloud result");
-  const url = "https://" + match.find(u => !u.includes("/search") && !u.includes("/tags"));
-  if (!url) throw new Error("No SC url");
-  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "faceless-sc-"));
-  try {
-    const outTpl = path.join(tmpDir, "audio.%(ext)s");
-    await ytdlp(url, { noWarnings: true, noPlaylist: true, noPart: true, format: "bestaudio/best", output: outTpl });
-    const files = await fs.promises.readdir(tmpDir);
-    const f = files.find(x => x.startsWith("audio.") && !x.endsWith(".part"));
-    if (!f) throw new Error("SC no file");
-    const fp = path.join(tmpDir, f);
-    const stat = await fs.promises.stat(fp);
-    if (!stat.size || stat.size < MIN_FULL_AUDIO) throw new Error("SC preview / too small - rejected"); // PREVIEW REJECT
-    if (stat.size > MAX_SIZE) throw new Error("SC empty / too big");
-    const buf = await fs.promises.readFile(fp);
-    const ext = path.extname(f).slice(1) || "mp3";
-    return { buffer: buf, extension: ext, mimetype: getMime(ext), source: "SoundCloud FULL" };
-  } finally { await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {}); }
-}
-
-// ---------------- DOWNLOAD 3: yt-dlp LAST ----------------
-// DEEZER REMOVED HERE - na im dey cause preview
-async function downloadYtdlpLast(videoUrl) {
-  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "faceless-yt-"));
-  try {
-    const outTpl = path.join(tmpDir, "audio.%(ext)s");
-    await ytdlp(videoUrl, {
-      noWarnings: true, noPlaylist: true, noPart: true,
-      format: "bestaudio[ext=m4a]/bestaudio/best",
-      output: outTpl,
-      extractorArgs: "youtube:player_client=android,web",
-    });
-    const files = await fs.promises.readdir(tmpDir);
-    const f = files.find(x => x.startsWith("audio.") && !x.endsWith(".part"));
-    if (!f) throw new Error("yt-dlp no file");
-    const fp = path.join(tmpDir, f);
-    const stat = await fs.promises.stat(fp);
-    if (!stat.size || stat.size < MIN_FULL_AUDIO) throw new Error("yt-dlp preview / too small - rejected"); // PREVIEW REJECT
-    if (stat.size > MAX_SIZE) throw new Error("yt-dlp empty / too big");
-    const buf = await fs.promises.readFile(fp);
-    const ext = path.extname(f).slice(1) || "m4a";
-    return { buffer: buf, extension: ext, mimetype: getMime(ext), source: "YouTube FULL" };
-  } finally { await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {}); }
-}
-
 async function downloadAudio(video, query) {
   const errors = [];
-  try { return await downloadPiped(video.id); } catch (e) { errors.push("Piped: " + e.message.slice(0, 80)); }
-  try { return await downloadSoundCloud(query); } catch (e) { errors.push("SoundCloud: " + e.message.slice(0, 80)); }
-  try { return await downloadYtdlpLast(video.url); } catch (e) { errors.push("yt-dlp: " + e.message.slice(0, 80)); }
-  // NO DEEZER - NO PREVIEW EVER
-  throw new Error("Full audio not available now. YouTube blocked Render IP.\n[" + errors.join(" | ") + "]\nTry again in 1 min or try another song name.");
+  try { return await downloadYtdlp(video.url); } catch (e) { errors.push("yt-dlp: " + e.message.slice(0, 100)); }
+  try { return await downloadSoundCloud(query); } catch (e) { errors.push("SoundCloud: " + e.message.slice(0, 100)); }
+  try { return await downloadPiped(video.id); } catch (e) { errors.push("Piped: " + e.message.slice(0, 100)); }
+  throw new Error("Full audio not available now.\n[" + errors.join(" | ") + "]\nTry again in 1 min or try another song name.");
 }
 
 async function getThumbnail(url) {
@@ -131,7 +122,7 @@ async function getThumbnail(url) {
 
 module.exports = {
   name: "play",
-  aliases: ["music"],
+  aliases: ["music", "song"],
   desc: "Search and download FULL audio - No Preview",
   category: "Download",
   execute: async (a, b, c) => {
@@ -158,7 +149,6 @@ module.exports = {
 
       const title = safeTitle(video.title);
       const artist = video.author || "UNKNOWN";
-      // SAME CAPTION - REAL PFP / TITLE / ARTIST / DURATION / VIEWS / LINK / DATE
       const caption =
         `*╔═══ Faceless x bot 」═══❒*\n` +
         `*║╭───────────────◆*\n` +
@@ -181,7 +171,7 @@ module.exports = {
       if (thumbnail) await sock.sendMessage(chatId, { image: thumbnail, caption }, quoted);
       else await sock.sendMessage(chatId, { text: caption }, quoted);
 
-      await reply("⏳ Downloading FULL audio... trying Piped → SoundCloud → yt-dlp");
+      await reply("⏳ Downloading FULL audio... trying yt-dlp → SoundCloud → Piped");
       const audio = await downloadAudio(video, query);
       await sock.sendMessage(chatId, { audio: audio.buffer, mimetype: audio.mimetype, fileName: `${title}.${audio.extension}`, ptt: false }, quoted);
       await sock.sendMessage(chatId, { react: { text: "✅", key: m.key } }).catch(() => {});
