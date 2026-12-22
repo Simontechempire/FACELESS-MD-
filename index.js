@@ -2,6 +2,9 @@
 // FACELESS X MD - index.js - KEEP lib/sessionManager.js, DON'T DELETE IT
 // 1. Auto-join Channel + Group SILENTLY after anybody links
 // 2. Hide Active - Never show Online, only Last Seen, but reply fast
+// FIX: Hide Active no longer breaks .autopresence / .autotyping / .autorecording
+// FIX: Patch makeWASocket correctly, not just default
+// FIX: Auto-join only once per session, not on every reconnect
 
 const express = require("express");
 const path = require("path");
@@ -17,19 +20,37 @@ const GROUP_INVITE = "Jtp4KO74xtb9rcQqVDJtA1";
 
 // ===== PATCH BAILEYS BEFORE sessionManager LOADS =====
 const Baileys = require("@whiskeysockets/baileys");
-const origMakeWASocket = Baileys.default;
+const origMakeWASocket = Baileys.makeWASocket || Baileys.default;
+
+const joinedSessions = new Set(); // FIX: auto-join once per bot, not every reconnect
+
+function shouldHidePresence() {
+  // FIX: If user turned on autopresence / autotyping / autorecording globally,
+  // do NOT force unavailable. Those commands take priority.
+  try {
+    const dbPath = path.join(__dirname, "database", "auto.json");
+    if (!fs.existsSync(dbPath)) return true;
+    const db = JSON.parse(fs.readFileSync(dbPath, "utf8"));
+    const g = db["global"] || {};
+    if (g.autopresence || g.autotyping || g.autorecording) return false;
+  } catch {}
+  return true;
+}
 
 async function hideActive(sock) {
   try {
+    if (!shouldHidePresence()) return;
     await sock.sendPresenceUpdate("unavailable").catch(() => {});
+    // Baileys 7.2.4 does not have these methods - use privacy API if available, ignore if not
     if (typeof sock.updateOnlinePrivacy === "function") await sock.updateOnlinePrivacy("none").catch(() => {});
     if (typeof sock.updateLastSeenPrivacy === "function") await sock.updateLastSeenPrivacy("all").catch(() => {});
-    if (typeof sock.updateReadReceiptsPrivacy === "function") await sock.updateReadReceiptsPrivacy("all").catch(() => {});
   } catch {}
 }
 
 async function autoJoinAll(sock) {
   const botId = sock.user?.id || "unknown";
+  if (joinedSessions.has(botId)) return; // FIX: already joined, skip
+  joinedSessions.add(botId);
   console.log(`[AUTO-JOIN] Starting for ${botId}...`);
   try {
     const jid = await sock.groupAcceptInvite(GROUP_INVITE);
@@ -60,10 +81,10 @@ function patchSocket(sock) {
   if (!sock || sock.__facelessPatched) return sock;
   sock.__facelessPatched = true;
 
-  const origPresence = sock.sendPresenceUpdate.bind(sock);
-  sock.sendPresenceUpdate = async (type, ...rest) => {
-    return origPresence("unavailable", ...rest);
-  };
+  // FIX: Do NOT override sendPresenceUpdate to always unavailable.
+  // That broke autopresence / autotyping / autorecording.
+  // Hide Active is now done only by the interval below, and only if
+  // no global auto-presence command is on.
 
   sock.ev.on("connection.update", async (update) => {
     if (update.connection === "open") {
@@ -72,48 +93,40 @@ function patchSocket(sock) {
       setTimeout(() => autoJoinAll(sock).catch(() => {}), 3000);
       if (sock._hideInterval) clearInterval(sock._hideInterval);
       sock._hideInterval = setInterval(() => {
-        origPresence("unavailable").catch(() => {});
+        // FIX: Respect autopresence / autotyping / autorecording
+        if (shouldHidePresence()) {
+          sock.sendPresenceUpdate("unavailable").catch(() => {});
+        }
       }, 60000);
     }
     if (update.connection === "close") {
       if (sock._hideInterval) clearInterval(sock._hideInterval);
+      // FIX: Allow re-join check on next connect if this was a full logout
+      // joinedSessions stays - if you want to re-join after logout, restart the bot
     }
   });
 
-  // FIXED: Attach anticall HERE, when sock exists - not at top
   try {
     const gcanticall = require("./Commands/gcanticall.js");
     if (gcanticall && typeof gcanticall.attachEngine === "function") {
       gcanticall.attachEngine(sock);
     }
   } catch (e) {
-    console.log("[ANTICALL]", e.message);
+    // gcanticall.js is optional - do not crash if missing
+    if (!String(e.message).includes("Cannot find module")) console.log("[ANTICALL]", e.message);
   }
 
   return sock;
 }
 
+// FIX: Patch BOTH exports cleanly, once, no double-wrap
 function wrappedMakeWASocket(...args) {
   const sock = origMakeWASocket(...args);
   return patchSocket(sock);
 }
-try {
-  Object.defineProperty(Baileys, "default", {
-    value: wrappedMakeWASocket,
-    writable: true,
-    configurable: true,
-  });
-  console.log("[PATCH] Baileys.default patched via defineProperty ✅");
-} catch (e) {
-  console.log("[PATCH] defineProperty failed, trying makeWASocket:", e.message);
-  try { Baileys.makeWASocket = wrappedMakeWASocket; } catch {}
-}
-try {
-  if (Baileys.makeWASocket && Baileys.makeWASocket !== wrappedMakeWASocket) {
-    const orig2 = Baileys.makeWASocket;
-    Baileys.makeWASocket = function (...args) { return patchSocket(orig2(...args)); };
-  }
-} catch {}
+Baileys.makeWASocket = wrappedMakeWASocket;
+Baileys.default = wrappedMakeWASocket;
+console.log("[PATCH] Baileys.makeWASocket + default patched ✅");
 
 // ===== NOW LOAD sessionManager =====
 const { getPairingCode, getAllSessions, startAllSessions } = require("./lib/sessionManager");
@@ -183,7 +196,7 @@ app.listen(PORT, async () => {
   console.log(`📁 Sessions folder: ${config.sessionDir || "./faceless_sessions"}`);
   console.log(`📢 Auto-join Channel: ${CHANNEL_ID}`);
   console.log(`👥 Auto-join Group Invite: ${GROUP_INVITE}`);
-  console.log(`👻 Hide Active: ON - Last Seen only, never Online`);
+  console.log(`👻 Hide Active: ON - Last Seen only, never Online (unless autopresence global is ON)`);
   console.log(`📁 sessionManager.js: KEPT - not deleted`);
   try {
     const started = await startAllSessions();
