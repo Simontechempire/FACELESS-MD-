@@ -1,8 +1,11 @@
+
 "use strict";
 
-// Commands/menu.js - FACELESS X MD - VIDEO MENU
+// ╔══════════════════════════════════════╗
+// ║       FACELESS X MD - DIAMOND MENU   ║
+// ╚══════════════════════════════════════╝
 
-const MENU_VIDEO = "https://files.catbox.moe/2trg1n.mp4";
+const MENU_IMAGE = "https://i.postimg.cc/DzMnB7gc/file-000000006b4c821099c0cb9b93ea1c17.png";
 
 module.exports = {
   name: "menu",
@@ -33,13 +36,34 @@ module.exports = {
     const sub = String(args[0] || "").toLowerCase();
     const p = ".";
 
-    // VIDEO MENU SENDER
-    async function sendMenu(text) {
+    const header = 
+`◈━━━◈━━━◈━━━◈━━━◈
+
+      𖤍 𝐅𝐀𝐂𝐄𝐋𝐄𝐒𝐒 𖤍
+
+╭═══〔 ◈ 〕═══╮
+┃  𝐅𝐀𝐂𝐄𝐋𝐄𝐒𝐒 𝐗 𝐌𝐃
+┃  𝐏𝐎𝐖𝐄𝐑𝐄𝐃 𝐁𝐘 𝐅𝐀𝐂𝐄𝐋𝐄𝐒𝐒 𝐓𝐄𝐂𝐇
+┃  𝐖𝐇𝐀𝐓𝐒𝐀𝐏𝐏 𝐁𝐎𝐓
+╰═════════════╯
+
+✧━━━━━━━━━━━━━━━━✧`;
+
+    const footer =
+`
+✧━━━━━━━━━━━━━━━━✧
+
+◈ 𝐅𝐀𝐂𝐄𝐋𝐄𝐒𝐒 𝐓𝐄𝐂𝐇 ◈
+◈━━━◈━━━◈━━━◈━━━◈`;
+
+    async function sendMenu(content) {
+      const text = `${header}\n\n${content}\n${footer}`;
+
       try {
         await sock.sendMessage(
           from,
           {
-            video: { url: MENU_VIDEO },
+            image: { url:_image },
             caption: text,
             mimetype: "video/mp4",
             fileName: "faceless-menu.mp4"
@@ -47,314 +71,451 @@ module.exports = {
           { quoted: m }
         );
       } catch (err) {
-        console.error("[FACELESS MENU VIDEO]", err.message);
+        console.error("[FACELESS MENU IMAGE]", err.message);
         await reply(text);
       }
+    }
+
+    function block(title, commands) {
+      return (
+        `\n\n┏━━〔 ◈ ${title} ◈ 〕━━┓\n` +
+        commands.map(cmd => `┃ ◈ ${cmd}`).join("\n") +
+        `\n┗━━━━━━━━━━━━━━━━━━┛`
+      );
     }
 
     // GROUP MENU
     if (sub === "group") {
       return sendMenu(
-        `FACELESS X MD\n` +
-        `GROUP MANAGEMENT\n\n` +
-        `.leave [confirm]\n` +
-        `.lock\n` +
-        `.unlock\n` +
-        `.open\n` +
-        `.close\n` +
-        `.promote @user\n` +
-        `.demote @user\n` +
-        `.kick @user\n` +
-        `.add 234...\n` +
-        `.tagall [text]\n` +
-        `.revoke [confirm]\n` +
-        `.setname <name>\n` +
-        `.setdesc <text>\n` +
-        `.setgcpfp\n` +
-        `.addtheme\n` +
-        `.removetheme\n` +
-        `.automute 10m\n` +
-        `.autounmute 10m\n` +
-        `.mute @user\n` +
-        `.unmute @user\n` +
-        `.statusmode warn/kick/delete/off\n` +
-        `.welcome on/off/test\n` +
-        `.goodbye on/off/test`
+        block("GROUP MANAGEMENT", [
+          ".add 234xxxxxxxxxx",
+          ".delete",
+          ".kick @user",
+          ".promote @user",
+          ".demote @user",
+          ".promoteall yes",
+          ".demoteall yes",
+          ".admins",
+          ".tagall [text]",
+          ".hidetag [text]",
+          ".ghosttag",
+          ".activetag",
+          ".inactivetag",
+          ".inactivekick",
+          ".mute @user",
+          ".unmute @user",
+          ".warn @user",
+          ".unwarn @user",
+          ".ban @user",
+          ".unban @user",
+          ".banlist",
+          ".mutelist",
+          ".antilink on/off",
+          ".antigcbug on/off",
+          ".antiforward on/off",
+          ".antichannelforward on/off",
+          ".antigroupstatus on/off",
+          ".acceptrequest",
+          ".approve",
+          ".welcome on/off/test",
+          ".goodbye on/off/test",
+          ".groupinfo",
+          ".invite",
+          ".close",
+          ".open",
+          ".lock",
+          ".unlock",
+          ".leave [confirm]",
+          ".revoke [confirm]",
+          ".setname <name>",
+          ".setdesc <text>",
+          ".setgcpfp",
+          ".getgcdp",
+          ".addtheme emerald",
+          ".removetheme",
+          ".pin",
+          ".unpin"
+        ])
       );
     }
 
     // DOWNLOAD MENU
     if (["download", "media", "dl"].includes(sub)) {
       return sendMenu(
-        `FACELESS X MD\n` +
-        `DOWNLOAD MENU\n\n` +
-        `MUSIC\n` +
-        `.play <song>\n` +
-        `.shazam\n` +
-        `.download song <name>\n` +
-        `.download ytaudio <link>\n\n` +
-        `VIDEO\n` +
-        `.movie <name>\n` +
-        `.animevideo <name>\n` +
-        `.download youtube <link>\n` +
-        `.download tiktok <link>\n` +
-        `.download instagram <link>\n` +
-        `.download facebook <link>\n` +
-        `.download twitter <link>\n\n` +
-        `PINTEREST\n` +
-        `.pinterest <search>\n` +
-        `.pinterest <pin link>\n\n` +
-        `IMAGES AND FILES\n` +
-        `.download image <name>\n` +
-        `.download wallpaper <name>\n` +
-        `.download meme <name>\n` +
-        `.download gif <name>\n` +
-        `.download sticker <image url>\n` +
-        `.download thumbnail <youtube link>\n` +
-        `.download qr <text>\n` +
-        `.download file <url>\n` +
-        `.tourl`
+        block("DOWNLOADS", [
+          ".play <song>",
+          ".shazam",
+          ".download song <name>",
+          ".download ytaudio <link>",
+          ".movie <name>",
+          ".animevideo <name>",
+          ".download youtube <link>",
+          ".download tiktok <link>",
+          ".download instagram <link>",
+          ".download facebook <link>",
+          ".download twitter <link>",
+          ".pinterest <search>",
+          ".pinterest <pin link>",
+          ".download image <name>",
+          ".download wallpaper <name>",
+          ".download meme <name>",
+          ".download gif <name>",
+          ".download sticker <image url>",
+          ".download thumbnail <youtube link>",
+          ".download qr <text>",
+          ".download file <url>",
+          ".tourl"
+        ])
       );
     }
 
     // AI MENU
     if (sub === "ai") {
       return sendMenu(
-        `FACELESS X MD\n` +
-        `ARTIFICIAL INTELLIGENCE\n\n` +
-        `.ai <question>\n` +
-        `.ai code <task>\n` +
-        `.ai story <topic>\n` +
-        `.ai translate <text>\n` +
-        `.ai summarize <text>\n` +
-        `.ai roast @user\n` +
-        `.ai clear\n` +
-        `.imagecreation <prompt>\n` +
-        `.image <prompt>\n` +
-        `.videocreation <prompt>\n` +
-        `.video <prompt>`
+        block("ARTIFICIAL INTELLIGENCE", [
+          ".ai <question>",
+          ".ai code <task>",
+          ".ai story <topic>",
+          ".ai translate <text>",
+          ".ai summarize <text>",
+          ".ai roast @user",
+          ".ai clear",
+          ".image <prompt>",
+          ".imagecreation <prompt>",
+          ".videocreation <prompt>",
+          ".video <prompt>",
+          ".imageediting <prompt>",
+          ".photoediting <prompt>",
+          ".videoediting <prompt>"
+        ])
       );
     }
 
     // MUTE MENU
     if (sub === "mute") {
       return sendMenu(
-        `FACELESS X MD\n` +
-        `MUTE MANAGEMENT\n\n` +
-        `.mute @user [10m]\n` +
-        `.unmute @user\n` +
-        `.mutelist\n` +
-        `.mute warn @user\n` +
-        `.mute unwarn @user\n` +
-        `.mute warnlist\n` +
-        `.mute kick on/off\n` +
-        `.mute delete on/off\n` +
-        `.automute 10m\n` +
-        `.autounmute 10m`
+        block("MUTE MANAGEMENT", [
+          ".mute @user [10m]",
+          ".unmute @user",
+          ".mutelist",
+          ".warn @user",
+          ".unwarn @user",
+          ".mute warn @user",
+          ".mute unwarn @user",
+          ".mute warnlist",
+          ".mute kick on/off",
+          ".mute delete on/off",
+          ".automute 10m",
+          ".autounmute 10m",
+          ".statusmode warn/kick/delete/off"
+        ])
       );
     }
 
     // TOOLS MENU
     if (sub === "tools") {
       return sendMenu(
-        `FACELESS X MD\n` +
-        `TOOLS MENU\n\n` +
-        `.tools qr <text>\n` +
-        `.tools shorten <link>\n` +
-        `.tools translate <text>\n` +
-        `.tools calc 2+2\n` +
-        `.tools weather Lagos\n` +
-        `.tools screenshot <link>\n` +
-        `.tools whois <domain>\n` +
-        `.tools ip <ip>\n` +
-        `.tools password\n` +
-        `.tools uuid\n` +
-        `.tools base64\n` +
-        `.tools unbase64\n` +
-        `.tools binary\n` +
-        `.tools reverse\n` +
-        `.tools upper\n` +
-        `.tools lower\n` +
-        `.tools count\n` +
-        `.tools time\n` +
-        `.tools date\n` +
-        `.tools currency 100 USD to NGN\n` +
-        `.tools dictionary <word>\n` +
-        `.tools bible John 3:16\n` +
-        `.tools joke\n` +
-        `.tools quote\n` +
-        `.tools meme\n` +
-        `.tools news\n` +
-        `.tourl\n` +
-        `.toimg\n` +
-        `.sticker\n` +
-        `.tools list`
+        block("TOOLS", [
+          ".tools qr <text>",
+          ".tools shorten <link>",
+          ".tools translate <text>",
+          ".tools calc 2+2",
+          ".tools weather Lagos",
+          ".tools screenshot <link>",
+          ".tools whois <domain>",
+          ".tools ip <ip>",
+          ".tools password",
+          ".tools uuid",
+          ".tools base64",
+          ".tools unbase64",
+          ".tools binary",
+          ".tools reverse",
+          ".tools upper",
+          ".tools lower",
+          ".tools count",
+          ".tools time",
+          ".tools date",
+          ".tools currency 100 USD to NGN",
+          ".tools dictionary <word>",
+          ".tools bible John 3:16",
+          ".tools joke",
+          ".tools quote",
+          ".tools meme",
+          ".tools news",
+          ".tourl",
+          ".toimg",
+          ".toimage",
+          ".sticker",
+          ".fancy",
+          ".font",
+          ".anime",
+          ".kaomoji",
+          ".search <query>",
+          ".getjid",
+          ".getlid",
+          ".github <username>",
+          ".ss <link>",
+          ".vv",
+          ".ringtone <name>",
+          ".reaction"
+        ])
       );
     }
 
     // OWNER MENU
     if (sub === "owner") {
       return sendMenu(
-        `FACELESS X MD\n` +
-        `OWNER MENU\n\n` +
-        `.owner help\n` +
-        `.private\n` +
-        `.public\n` +
-        `.modest\n` +
-        `.mode\n` +
-        `.setpp\n` +
-        `.addsudo\n` +
-        `.desudo\n` +
-        `.listsudo\n` +
-        `.sudo\n` +
-        `.ownerprivacy show\n` +
-        `.ownerprivacy setup private`
+        block("OWNER CONTROL", [
+          ".owner help",
+          ".private",
+          ".public",
+          ".modest",
+          ".mode",
+          ".setpp",
+          ".addsudo",
+          ".desudo",
+          ".listsudo",
+          ".sudo",
+          ".ownerprivacy show",
+          ".ownerprivacy setup private",
+          ".broadcast <text>",
+          ".restart",
+          ".shutdown",
+          ".antibug on/off",
+          ".nameedit",
+          ".global",
+          ".gcanticall"
+        ])
+      );
+    }
+
+    // PROTECTION MENU
+    if (sub === "protect") {
+      return sendMenu(
+        block("PROTECTION SYSTEM", [
+          ".antilink on/off",
+          ".antibug on/off",
+          ".antigcbug on/off",
+          ".antiforward on/off",
+          ".antichannelforward on/off",
+          ".antigroupstatus on/off",
+          ".statusmode warn/kick/delete/off",
+          ".mute warn @user",
+          ".mute unwarn @user",
+          ".mute kick on/off",
+          ".mute delete on/off",
+          ".automute 10m",
+          ".autounmute 10m"
+        ])
+      );
+    }
+
+    // FUN MENU
+    if (sub === "fun") {
+      return sendMenu(
+        block("FUN AND ENTERTAINMENT", [
+          ".fakechat Name | message",
+          ".meme top | bottom",
+          ".gif funny cat",
+          ".logo fire FACELESS",
+          ".logo1 FACELESS",
+          ".anime",
+          ".kaomoji",
+          ".fancy <text>",
+          ".font <text>",
+          ".tools joke",
+          ".tools quote"
+        ])
       );
     }
 
     // MAIN MENU
+    const main = [
+      "╭────〔 ◈ BOT INFORMATION ◈ 〕────╮",
+      "┃ ◈ Name: FACELESS X MD",
+      "┃ ◈ Developer: FACELESS TECH",
+      "┃ ◈ Platform: WhatsApp",
+      `┃ ◈ Prefix: ${p}`,
+      "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯",
+
+      "╭────〔 ◈ MENU CATEGORIES ◈ 〕────╮",
+      "┃ ◈ .menu group",
+      "┃ ◈ .menu download",
+      "┃ ◈ .menu ai",
+      "┃ ◈ .menu mute",
+      "┃ ◈ .menu tools",
+      "┃ ◈ .menu owner",
+      "┃ ◈ .menu protect",
+      "┃ ◈ .menu fun",
+      "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯"
+    ];
+
+    const sections = [
+      block("GENERAL", [
+        ".menu",
+        ".ping",
+        ".uptime",
+        ".info",
+        ".creator",
+        ".repo"
+      ]),
+
+      block("GROUP MANAGEMENT", [
+        ".add",
+        ".delete",
+        ".mute",
+        ".unmute",
+        ".warn",
+        ".unwarn",
+        ".kick",
+        ".ban",
+        ".unban",
+        ".promote",
+        ".demote",
+        ".promoteall yes",
+        ".demoteall yes",
+        ".admins",
+        ".tagall",
+        ".hidetag",
+        ".ghosttag",
+        ".activetag",
+        ".inactivetag",
+        ".inactivekick",
+        ".welcome on/off",
+        ".goodbye on/off",
+        ".antilink on/off",
+        ".antigroupstatus on/off",
+        ".acceptrequest",
+        ".approve",
+        ".banlist",
+        ".mutelist",
+        ".groupinfo",
+        ".invite",
+        ".close",
+        ".open",
+        ".lock",
+        ".unlock",
+        ".leave",
+        ".revoke",
+        ".setname",
+        ".setdesc",
+        ".setgcpfp",
+        ".getgcdp",
+        ".pin",
+        ".unpin",
+        ".addtheme",
+        ".removetheme"
+      ]),
+
+      block("AUTOMATION", [
+        ".autoreact",
+        ".autopresence",
+        ".autoread",
+        ".autorecord",
+        ".autostatusview",
+        ".autostatuslike",
+        ".autotyping",
+        ".automute",
+        ".autounmute",
+        ".statusmode"
+      ]),
+
+      block("DOWNLOADS", [
+        ".play",
+        ".shazam",
+        ".movie",
+        ".animevideo",
+        ".download",
+        ".tiktok",
+        ".instagram",
+        ".facebook",
+        ".pinterest",
+        ".youtube",
+        ".media",
+        ".tourl"
+      ]),
+
+      block("AI AND MEDIA", [
+        ".ai",
+        ".image",
+        ".imagecreation",
+        ".videocreation",
+        ".videoediting",
+        ".imageediting",
+        ".photoediting",
+        ".sticker",
+        ".toimage",
+        ".toimg",
+        ".tourl",
+        ".fancy",
+        ".font",
+        ".anime",
+        ".kaomoji"
+      ]),
+
+      block("TOOLS", [
+        ".tools",
+        ".search",
+        ".getjid",
+        ".getlid",
+        ".github",
+        ".ss",
+        ".vv",
+        ".ringtone",
+        ".reaction"
+      ]),
+
+      block("FUN AND ENTERTAINMENT", [
+        ".fakechat Name | message",
+        ".meme top | bottom",
+        ".gif funny cat",
+        ".logo fire FACELESS",
+        ".logo1 FACELESS"
+      ]),
+
+      block("PROTECTION", [
+        ".antibug on/off",
+        ".antigcbug on/off",
+        ".antiforward on/off",
+        ".antichannelforward on/off"
+      ]),
+
+      block("BOT SETTINGS", [
+        ".setpp",
+        ".setdesc",
+        ".setname",
+        ".botname",
+        ".botbio",
+        ".botinfo",
+        ".prefix",
+        ".mode",
+        ".private",
+        ".public",
+        ".ownerprivacy",
+        ".chatbot",
+        ".restart",
+        ".shutdown"
+      ]),
+
+      block("OWNER AND ADVANCED", [
+        ".broadcast",
+        ".boomspam",
+        ".gcanticall",
+        ".global",
+        ".hijacked",
+        ".nameedit",
+        ".kickinactive",
+        ".addsudo",
+        ".desudo",
+        ".listsudo",
+        ".sudo"
+      ])
+    ];
+
     return sendMenu(
-      `FACELESS X MD\n` +
-      `WhatsApp Bot Command Center\n\n` +
-      `BOT INFORMATION\n` +
-      `Name: FACELESS X MD\n` +
-      `Developer: FACELESS TECH\n` +
-      `Platform: WhatsApp\n` +
-      `Prefix: ${p}\n\n` +
-
-      `MENU CATEGORIES\n` +
-      `.menu group\n` +
-      `.menu download\n` +
-      `.menu ai\n` +
-      `.menu mute\n` +
-      `.menu tools\n` +
-      `.menu owner\n\n` +
-
-      `GENERAL\n` +
-      `.menu\n` +
-      `.ping\n` +
-      `.uptime\n` +
-      `.info\n` +
-      `.creator\n` +
-      `.repo\n\n` +
-
-      `GROUP MANAGEMENT\n` +
-      `.add\n` +
-      `.delete\n` +
-      `.mute\n` +
-      `.unmute\n` +
-      `.warn\n` +
-      `.unwarn\n` +
-      `.kick\n` +
-      `.ban\n` +
-      `.unban\n` +
-      `.promote\n` +
-      `.demote\n` +
-      `.admins\n` +
-      `.tagall\n` +
-      `.hidetag\n` +
-      `.ghosttag\n` +
-      `.activetag\n` +
-      `.inactivetag\n` +
-      `.inactivekick\n` +
-      `.welcome\n` +
-      `.goodbye\n` +
-      `.antilink\n` +
-      `.antigroupstatus\n` +
-      `.acceptrequest\n` +
-      `.approve\n` +
-      `.banlist\n` +
-      `.mutelist\n` +
-      `.groupinfo\n` +
-      `.invite\n` +
-      `.close\n` +
-      `.open\n` +
-      `.lock\n` +
-      `.unlock\n` +
-      `.leave\n` +
-      `.revoke\n\n` +
-
-      `AUTOMATION\n` +
-      `.autoreact\n` +
-      `.autopresence\n` +
-      `.autoread\n` +
-      `.autorecord\n` +
-      `.autostatusview\n` +
-      `.autostatuslike\n` +
-      `.autotyping\n` +
-      `.automute\n` +
-      `.autounmute\n` +
-      `.statusmode\n\n` +
-
-      `DOWNLOADS\n` +
-      `.play\n` +
-      `.shazam\n` +
-      `.movie\n` +
-      `.animevideo\n` +
-      `.download\n` +
-      `.tiktok\n` +
-      `.instagram\n` +
-      `.facebook\n` +
-      `.pinterest\n` +
-      `.youtube\n` +
-      `.media\n\n` +
-
-      `AI AND MEDIA\n` +
-      `.ai\n` +
-      `.image\n` +
-      `.imagecreation\n` +
-      `.videocreation\n` +
-      `.videoediting\n` +
-      `.imageediting\n` +
-      `.photoediting\n` +
-      `.sticker\n` +
-      `.toimage\n` +
-      `.tourl\n` +
-      `.fancy\n` +
-      `.font\n` +
-      `.anime\n` +
-      `.kaomoji\n\n` +
-
-      `TOOLS\n` +
-      `.tools\n` +
-      `.search\n` +
-      `.getjid\n` +
-      `.getlid\n` +
-      `.github\n` +
-      `.ss\n` +
-      `.vv\n` +
-      `.ringtone\n` +
-      `.reaction\n\n` +
-
-      `BOT SETTINGS\n` +
-      `.setpp\n` +
-      `.setdesc\n` +
-      `.setname\n` +
-      `.botname\n` +
-      `.botbio\n` +
-      `.botinfo\n` +
-      `.prefix\n` +
-      `.mode\n` +
-      `.private\n` +
-      `.public\n` +
-      `.ownerprivacy\n` +
-      `.chatbot\n` +
-      `.restart\n` +
-      `.shutdown\n\n` +
-
-      `OWNER AND ADVANCED\n` +
-      `.broadcast\n` +
-      `.boomspam\n` +
-      `.gcanticall\n` +
-      `.global\n` +
-      `.hijacked\n` +
-      `.addtheme\n` +
-      `.removetheme\n` +
-      `.nameedit\n` +
-      `.kickinactive\n\n` +
-
-      `FACELESS X MD\n` +
-      `Powered by FACELESS TECH`
+      main.join("\n") +
+      sections.join("") +
+      "\n\n◈ 𝐏𝐎𝐖𝐄𝐑𝐄𝐃 𝐁𝐘 𝐅𝐀𝐂𝐄𝐋𝐄𝐒𝐒 𝐓𝐄𝐂𝐇"
     );
   }
 };
