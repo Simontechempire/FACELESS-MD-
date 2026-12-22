@@ -1,12 +1,12 @@
-// Commands/autoread.js - .autoread / .autoreadgc / .autoreaddm - 3 Modes
+// Commands/autoread.js - .autoread / .autoreadgc / .autoreaddm - 3 Modes - FIXED
 const fs = require("fs");
 const path = require("path");
 
 function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
-const FILE = path.join("./database", "auto.json");
+const FILE = path.join(__dirname, "..", "database", "auto.json");
 
 function load() { try { return JSON.parse(fs.readFileSync(FILE, "utf8")); } catch { return {}; } }
-function save(d) { fs.mkdirSync("./database", { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); }
+function save(d) { fs.mkdirSync(path.dirname(FILE), { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); }
 function isOn(chat, key) { const db = load(); return !!(db[chat]?.[key] || db["global"]?.[key]); }
 
 function getAllSenderIds(m, sender) {
@@ -45,35 +45,42 @@ function isAnyOwner(sock, m, sender, config) {
   return isPairedOwner(sock, ids) || isMainOwner(ids, config);
 }
 
-// ─── ENGINE INSIDE THIS FILE ───
-let engineAttached = false;
+function shouldAutoRead(chat) {
+  const isGroup = chat?.endsWith("@g.us");
+  const isDM = chat?.endsWith("@s.whatsapp.net");
+  if (!isGroup && !isDM) return false;
+  if (isOn(chat, "autoread")) return true;
+  if (isGroup && isOn(chat, "autoreadgc")) return true;
+  if (isDM && isOn(chat, "autoreaddm")) return true;
+  return false;
+}
+
+async function handleAutoRead(sock, m, chat) {
+  try {
+    if (!sock || !m?.key || !chat) return false;
+    if (m.key.fromMe) return false;
+    if (!m.message) return false;
+    if (!shouldAutoRead(chat)) return false;
+    await sock.readMessages([m.key]);
+    return true;
+  } catch (e) {
+    console.log("[autoread] read failed:", e.message);
+    return false;
+  }
+}
+
+const attachedSockets = new WeakSet();
 function attachEngine(sock) {
-  if (!sock || engineAttached) return;
-  engineAttached = true;
+  if (!sock || attachedSockets.has(sock)) return;
+  attachedSockets.add(sock);
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     try {
       if (type !== 'notify') return;
       for (const m of messages) {
         try {
-          if (!m?.message) continue;
-          const from = m.key.remoteJid;
+          const from = m.key?.remoteJid;
           if (!from) continue;
-          if (m.key.fromMe) continue;
-          const isGroup = from.endsWith("@g.us");
-          const isDM = from.endsWith("@s.whatsapp.net");
-          if (!isGroup && !isDM) continue;
-
-          // ─── CHECK 3 MODES ───
-          let shouldRead = false;
-          // 1. BOTH - .autoread on
-          if (isOn(from, "autoread") || isOn("global", "autoread")) shouldRead = true;
-          // 2. GROUP ONLY - .autoreadgc on
-          if (isGroup && (isOn(from, "autoreadgc") || isOn("global", "autoreadgc"))) shouldRead = true;
-          // 3. DM ONLY - .autoreaddm on
-          if (isDM && (isOn(from, "autoreaddm") || isOn("global", "autoreaddm"))) shouldRead = true;
-
-          if (!shouldRead) continue;
-          await sock.readMessages([m.key]);
+          await handleAutoRead(sock, m, from);
         } catch {}
       }
     } catch {}
@@ -88,6 +95,9 @@ module.exports = {
   category: "Auto",
   ownerOnly: false,
   attachEngine,
+  handleAutoRead,
+  shouldAutoRead,
+  isOn,
   onMessage: async (a, b) => { try { const sock = a?.sock || a; if (sock) attachEngine(sock); } catch {} },
 
   execute: async (a, b, c) => {
@@ -96,6 +106,8 @@ module.exports = {
     else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; isOwner = ctx.isOwner || m?.isOwner; config = ctx.config; reply = ctx.reply || m?.reply; command = ctx.command || ctx.cmd || ctx.commandName; }
     if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
     if (!config) config = { mainOwner: [] };
+    // SELF-ATTACH - No main handler edit needed. Running the command once attaches the engine.
+    attachEngine(sock);
     if (!command) {
       const txt = m?.message?.conversation || m?.message?.extendedTextMessage?.text || "";
       command = txt.trim().split(/\s+/)[0].replace(/^[./!]/, "").toLowerCase();
@@ -105,11 +117,11 @@ module.exports = {
     const isGroup = chat?.endsWith("@g.us");
     const isDM = chat?.endsWith("@s.whatsapp.net");
 
-    // ─── DETECT MODE ───
+    const cmd = (command || "autoread").toLowerCase();
     let mode = "both";
-    let cmd = (command || "autoread").toLowerCase();
-    if (cmd.includes("gc") || cmd.includes("group")) mode = "gc";
-    else if (cmd.includes("dm")) mode = "dm";
+    if (["autoreadgc", "autoseengc", "seengc", "readgc"].includes(cmd)) mode = "gc";
+    else if (["autoreaddm", "autoseendm", "seendm", "readdm"].includes(cmd)) mode = "dm";
+    else if (["autoread", "autoseen", "seen", "read"].includes(cmd)) mode = "both";
 
     let action = "";
     let scopeArg = "";
@@ -145,14 +157,13 @@ module.exports = {
       );
     }
 
-    // ─── PERMISSION ───
     if (isGlobal) {
       const senderIds = getAllSenderIds(m, sender);
       if (!isOwner && !isMainOwner(senderIds, config)) {
         return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *OWNER ONLY* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ Only Main Owner can set global autoread.\n┃ ╼⟡ 👑 You are not Main Owner\n┗━━━━━━━━━━━━━━━━━❍`);
       }
     }
-    else if (isDM) {
+    else if (mode === "dm") {
       if (!isAnyOwner(sock, m, sender, config)) {
         return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *OWNER ONLY* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ In DM, only bot owner can set autoread.\n┃ ╼⟡ 👑 You are not owner\n┗━━━━━━━━━━━━━━━━━❍`);
       }
@@ -166,6 +177,8 @@ module.exports = {
           return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *ADMIN ONLY* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ Only group admins and bot owners can set autoread.\n┃ ╼⟡ ⛔ You are not admin\n┗━━━━━━━━━━━━━━━━━❍`);
         }
       }
+    } else if (!isGroup && !isDM) {
+      return reply("Use this command in a group or DM.");
     }
 
     const db = load(); if (!db[key]) db[key] = {};
@@ -181,7 +194,7 @@ module.exports = {
       `┃✧ *Bot Auto Read - Blue Tick ✓✓*\n` +
       `┃ ╼⟡ Status: ${action === "on" ? "✅ ON" : "❌ OFF"}\n` +
       `┃ ╼⟡ Mode: ${modeLabel}\n` +
-      `┃ ╼⟡ Scope: ${isGlobal ? "ALL chats (Global)" : isDM ? "THIS DM" : "THIS group"}\n` +
+      `┃ ╼⟡ Scope: ${isGlobal ? "ALL chats (Global)" : mode === "dm" ? "THIS DM" : "THIS group"}\n` +
       `┗━━━━━━━━━━━━━━━━━❍`
     );
   }
