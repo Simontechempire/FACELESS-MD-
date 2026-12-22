@@ -1,7 +1,8 @@
 "use strict";
-// Commands/welcome.js - FACELESS X MD - FIXED
-// .welcome on = New member join -> auto welcome video + message
-// Works via onMessage - no index.js edit needed
+// Commands/welcome.js - FACELESS X MD - FIXED v2
+// FIX: Welcome was OFF by default + Render wipes database/welcome.json on redeploy = never sends
+// FIX: Now ON by default for ALL groups. Only OFF if you do .welcome off
+// FIX: Auto-patch Baileys like event.js - no onMessage needed
 
 const axios = require("axios");
 const fs = require("fs");
@@ -12,13 +13,27 @@ const WELCOME_VIDEO = "https://files.catbox.moe/689iu4.mp4";
 const attachedSockets = new WeakSet();
 
 function loadDB(){ try{ if(fs.existsSync(DB)) return JSON.parse(fs.readFileSync(DB,"utf8")); }catch(e){ console.log("[WLC DB]", e.message); } return {}; }
-function saveDB(db){ fs.mkdirSync(path.dirname(DB),{recursive:true}); fs.writeFileSync(DB, JSON.stringify(db,null,2)); }
-function isOn(chat){ return loadDB()[chat]===true; }
-function normalizeJid(v){ return String(v||"").split(":")[0].toLowerCase(); }
-function digits(v){ return normalizeJid(v).split("@")[0].replace(/\D/g,""); }
+function saveDB(db){ try{ fs.mkdirSync(path.dirname(DB),{recursive:true}); fs.writeFileSync(DB, JSON.stringify(db,null,2)); }catch{} }
+// ===== FIXED: ON by default - only false means OFF =====
+function isOn(chat){
+  const db = loadDB();
+  if (db[chat] === false) return false; // explicitly OFF
+  return true; // default ON - even if no file, even after Render redeploy
+}
+function norm(v){
+  if(!v) return "";
+  let s = String(v).trim();
+  if(s.includes(":")) s = s.split(":")[0];
+  s = s.replace(/@.*$/, "");
+  return s.replace(/\D/g, "").toLowerCase();
+}
+function digits(v){ return norm(v); }
 function getParticipant(participants, jid){
-  const target=digits(jid);
-  return participants.find(p=> [p.id,p.lid,p.phoneNumber,p.jid,p.pn].some(id=> normalizeJid(id)===normalizeJid(jid) || (target && digits(id)===target)));
+  const target = norm(jid);
+  return (participants||[]).find(p => {
+    const ids = [p.id, p.lid, p.phoneNumber, p.jid, p.pn].filter(Boolean);
+    return ids.some(id => norm(id) === target);
+  });
 }
 
 async function sendWelcome(sock, chat, jid){
@@ -26,7 +41,7 @@ async function sendWelcome(sock, chat, jid){
     const metadata = await sock.groupMetadata(chat);
     const participant = getParticipant(metadata.participants||[], jid);
     const userJid = participant?.id || jid;
-    const user = digits(userJid);
+    const user = norm(userJid);
     if(!user){ console.log("[WLC] Could not identify joining member."); return; }
     const groupName = metadata.subject || "Group";
     const members = metadata.participants.length;
@@ -71,7 +86,7 @@ async function onGroupUpdate(sock, update){
     for(const jid of update.participants){
       if(!jid) continue;
       const botIds=[sock.user?.id, sock.user?.lid].filter(Boolean);
-      if(botIds.some(id=>normalizeJid(id)===normalizeJid(jid))) continue;
+      if(botIds.some(id=>norm(id)===norm(jid))) continue;
       await new Promise(r=>setTimeout(r,800));
       if(!isOn(chat)) break;
       await sendWelcome(sock, chat, jid);
@@ -86,21 +101,53 @@ function attach(sock){
   console.log("[WELCOME] Automatic listener attached ✅");
 }
 
+// ===== AUTO-PATCH - No onMessage / index.js needed =====
+let patched = false;
+function autoPatch(){
+  if(patched) return;
+  patched = true;
+  try{
+    const Baileys = require("@whiskeysockets/baileys");
+    const orig = Baileys.default;
+    if(!orig) return;
+    function wrapped(...args){
+      const sock = orig(...args);
+      return attach(sock) || sock;
+    }
+    // attach returns undefined, so fix: attach then return sock
+    function wrapped2(...args){
+      const sock = orig(...args);
+      attach(sock);
+      return sock;
+    }
+    try{
+      Object.defineProperty(Baileys, "default", { value: wrapped2, writable: true, configurable: true });
+      console.log("[WELCOME] Auto-patched Baileys ✅ - Welcome ON by default");
+    }catch{
+      Baileys.makeWASocket = wrapped2;
+    }
+    try{
+      if(Baileys.makeWASocket && Baileys.makeWASocket !== wrapped2){
+        const orig2 = Baileys.makeWASocket;
+        Baileys.makeWASocket = function(...a){ const s = orig2(...a); attach(s); return s; };
+      }
+    }catch{}
+  }catch(e){ console.log("[WELCOME] Auto-patch failed:", e.message); }
+}
+autoPatch();
+
 module.exports = {
   name: "welcome",
   aliases: ["wlc","wel"],
-  desc: "Automatic group welcome messages - FIXED",
+  desc: "Automatic group welcome - ON by default",
   category: "Group",
   ownerOnly: false,
   attach,
   attachEngine: attach,
-  // FIXED: onMessage auto-attaches listener - same as chatbot/menu, no index edit
   onMessage: async (ctx) => {
     try{ const sock = ctx?.sock; if(sock) attach(sock); }catch{}
     return false;
   },
-
-  // FIXED: Support BOTH loader styles - execute(sock,m,ctx) and execute({sock,m...})
   execute: async (a,b,c) => {
     let sock,m,args,from,sender,reply,isOwner;
     if(a && a.sock){ ({sock,m,args=[],from,sender,reply,isOwner}=a); }
@@ -115,8 +162,8 @@ module.exports = {
 
     const senderIds=[sender, m?.sender, m?.key?.participant, m?.key?.participantAlt].filter(Boolean);
     const admin = metadata.participants.some(p=>{
-      if(p.admin!=="admin" && p.admin!=="superadmin") return false;
-      return senderIds.some(id=> normalizeJid(id)===normalizeJid(p.id) || (digits(id) && digits(id)===digits(p.id)) || (p.lid && normalizeJid(id)===normalizeJid(p.lid)) || (p.phoneNumber && digits(id)===digits(p.phoneNumber)));
+      if(p.admin!=="admin" && p.admin!=="superadmin" && p.isAdmin!==true && p.isSuperAdmin!==true) return false;
+      return senderIds.some(id=> norm(id)===norm(p.id) || norm(id)===norm(p.lid) || norm(id)===norm(p.phoneNumber));
     });
     const botOwner = Boolean(isOwner || m?.isOwner || m?.key?.fromMe);
     if(!admin && !botOwner) return reply("⛔ Only group admins can change welcome settings.");
@@ -125,17 +172,16 @@ module.exports = {
     const db=loadDB();
     if(sub==="on"){
       db[from]=true; saveDB(db); attach(sock);
-      return reply("✅ *WELCOME ACTIVATED*\n\nNew member joins → automatic welcome video + message.\n\n👋 The bot will welcome the next person who joins.");
+      return reply("✅ *WELCOME ACTIVATED*\n\nNew member joins → automatic welcome video + message.");
     }
     if(sub==="off"){
       db[from]=false; saveDB(db);
-      return reply("❌ *WELCOME DEACTIVATED*\n\nAutomatic welcome messages are now OFF.");
+      return reply("❌ *WELCOME DEACTIVATED*\n\nAutomatic welcome messages are now OFF.\nTo turn on again: .welcome on");
     }
     if(sub==="test"){
-      if(!isOn(from)) return reply("❌ Welcome is OFF. Use .welcome on first.");
       await sendWelcome(sock, from, sender);
-      return reply("✅ Welcome test sent.");
+      return reply("✅ Welcome test sent - check above.");
     }
-    return reply(`🎉 *WELCOME SETTINGS*\n\nStatus: ${isOn(from)?"ON ✅":"OFF ❌"}\n\n.welcome on\n.welcome off\n.welcome test`);
+    return reply(`🎉 *WELCOME SETTINGS*\n\nStatus: ${isOn(from)?"ON ✅ (default)":"OFF ❌"}\n\n.welcome on\n.welcome off\n.welcome test`);
   }
 };
