@@ -1,22 +1,33 @@
-// Commands/autoreact.js - .autoreact on/off + 100 emojis - 1 file = 1 feature
+// Commands/autoreact.js - .autoreact on/off + 100 emojis - FIXED
 const fs = require("fs");
 const path = require("path");
 
 function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
-const FILE = path.join("./database", "auto.json");
+
+// FIX 2: Absolute path, works no matter where you start the bot from
+const FILE = path.join(__dirname, "..", "database", "auto.json");
 
 function load() { try { return JSON.parse(fs.readFileSync(FILE, "utf8")); } catch { return {}; } }
-function save(d) { fs.mkdirSync("./database", { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); }
-function isOn(chat, key) { const db = load(); return !!(db[chat]?.[key] || db["global"]?.[key]); }
+function save(d) { fs.mkdirSync(path.dirname(FILE), { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); }
+function isOn(chat) {
+  const db = load();
+  return !!(db[chat]?.autoreact || db["global"]?.autoreact);
+}
 
-// ─── 100 DIFFERENT EMOJIS ───
-const REACT_EMOJIS = ["❤️","🧡","💛","💚","💙","💜","🖤","🤍","🤎","💔","💖","💗","💓","💞","💕","💘","💝","✨","🔥","💥","⭐","🌟","💫","⚡","🌈","☀️","🌙","⭐","🎉","🎊","🎈","🎁","🏆","🥇","🥰","😍","😘","😜","🤪","😎","🤩","🥳","😂","🤣","😅","😊","😇","😉","🙃","😋","😛","🤗","🤔","🤨","😐","🙄","😴","🤯","🥵","🥶","😱","😨","😰","😢","😭","😤","😡","🤬","👍","👎","👏","🙏","🙌","👋","✌️","🤞","🤟","👌","👊","✊","💪","🦾","👀","👁️","🧠","💀","👻","👽","🤖","🐶","🐱","🐭","🐹","🐰","🦊","🐻","🐼","🐨","🐯","🦁","🐮","🐷","🐸","🐵","🙈","🙉","🙊","🐔","🐧","🐦","🦄","🐝","🦋","🌸","🌹","🌻","🌼","🍕","🍔","🍟","🌮","🍩","🍪","🍫","🍿","🥤","🍻","🥂","🍾","🎂","🍰","🧁","🍦","🍭","🍬","⚽","🏀","🏈","⚾","🎾","🎮","🎲","🎯","🎸","🎹","🎤","🎧","🎬","📸","💎","👑","💰","🤑","🚀","🛸","🌍","🔮","🧸","🎀"];
-// Count = 100+ - Engine picks RANDOM each time
+const REACT_EMOJIS = ["❤️","🧡","💛","💚","💙","💜","🖤","🤍","🤎","💔","💖","💗","💓","💞","💕","💘","💝","✨","🔥","💥","⭐","🌟","💫","⚡","🌈","☀️","🌙","🎉","🎊","🎈","🎁","🏆","🥇","🥰","😍","😘","😜","🤪","😎","🤩","🥳","😂","🤣","😅","😊","😇","😉","🙃","😋","😛","🤗","🤔","🤨","😐","🙄","😴","🤯","🥵","🥶","😱","😨","😰","😢","😭","😤","😡","🤬","👍","👎","👏","🙏","🙌","👋","✌️","🤞","🤟","👌","👊","✊","💪","🦾","👀","👁️","🧠","💀","👻","👽","🤖","🐶","🐱","🐭","🐹","🐰","🦊","🐻","🐼","🐨","🐯","🦁","🐮","🐷","🐸","🐵","🙈","🙉","🙊","🐔","🐧","🐦","🦄","🐝","🦋","🌸","🌹","🌻","🌼","🍕","🍔","🍟","🌮","🍩","🍪","🍫","🍿","🥤","🍻","🥂","🍾","🎂","🍰","🧁","🍦","🍭","🍬","⚽","🏀","🏈","⚾","🎾","🎮","🎲","🎯","🎸","🎹","🎤","🎧","🎬","📸","💎","👑","💰","🤑","🚀","🛸","🌍","🔮","🧸","🎀"];
 
 function getRandomEmoji() { return REACT_EMOJIS[Math.floor(Math.random() * REACT_EMOJIS.length)]; }
 function getChatEmoji(chat) {
   const db = load();
-  return db[chat]?.autoreactEmoji || db["global"]?.autoreactEmoji || null; // null = random
+  return db[chat]?.autoreactEmoji || db["global"]?.autoreactEmoji || null;
+}
+
+// FIX 3: Strict emoji check - must be ONLY emoji, no numbers / letters
+function isSingleEmoji(str) {
+  if (!str || typeof str !== "string") return false;
+  // Remove variation selectors / ZWJ, must leave 1 emoji grapheme
+  const cleaned = str.replace(/[\uFE0F\u200D]/g, "");
+  return /^\p{Extended_Pictographic}$/u.test(cleaned);
 }
 
 function getAllSenderIds(m, sender) {
@@ -55,18 +66,32 @@ function isAnyOwner(sock, m, sender, config) {
   return isPairedOwner(sock, ids) || isMainOwner(ids, config);
 }
 
-// ─── ENGINE HELPER - Call this from lib/auto-engine.js ───
-// if (isOn(chat, "autoreact")) {
-//   const emoji = getChatEmoji(chat) || getRandomEmoji();
-//   await sock.sendMessage(chat, { react: { text: emoji, key: m.key } });
-// }
+// FIX 1: REAL ENGINE HOOK - This is what was missing
+// Call this from lib/auto-engine.js on EVERY incoming message:
+// const autoreact = require("../Commands/autoreact.js");
+// await autoreact.handleAutoReact(sock, m, from);
+async function handleAutoReact(sock, m, chat) {
+  try {
+    if (!sock || !m || !chat) return false;
+    if (!isOn(chat)) return false;
+    if (m.key?.fromMe) return false; // Do not react to own messages
+    if (!m.key?.id) return false;
+    const emoji = getChatEmoji(chat) || getRandomEmoji();
+    await sock.sendMessage(chat, { react: { text: emoji, key: m.key } });
+    return true;
+  } catch (e) {
+    console.log("[autoreact] react failed:", e.message);
+    return false;
+  }
+}
+
 module.exports = {
   name: "autoreact",
   aliases: ["auto-react", "reactauto"],
   desc: "Auto react with 100 different emojis",
   category: "Auto",
   ownerOnly: false,
-  REACT_EMOJIS, getRandomEmoji, getChatEmoji,
+  REACT_EMOJIS, getRandomEmoji, getChatEmoji, isOn, handleAutoReact, isSingleEmoji,
 
   execute: async (a, b, c) => {
     let sock, m, args, from, sender, isOwner, config, reply;
@@ -80,15 +105,13 @@ module.exports = {
     let scope = "group";
     let customEmoji = null;
 
-    // Parse: .autoreact on 🔥 | .autoreact on global | .autoreact emoji 🔥 | .autoreact random
     for (const arg of args.slice(1)) {
       if (arg.toLowerCase() === "global") scope = "global";
       else if (arg.toLowerCase() === "random") customEmoji = "random";
-      else if (/\p{Emoji}/u.test(arg)) customEmoji = arg; // Any emoji user sends
+      else if (isSingleEmoji(arg)) customEmoji = arg;
     }
     const key = scope === "global" ? "global" : chat;
 
-    // .autoreact - Show current
     if (!action) {
       const saved = getChatEmoji(chat);
       return reply(
@@ -96,8 +119,8 @@ module.exports = {
         `┃💨  🔥 *AUTOREACT* 🔥\n` +
         `┗━━━━━━━━━━━━━━━━━❍\n` +
         `┃✧ *Auto React - 100 Emojis*\n` +
-        `┃ ╼⟡ This Group: ${isOn(chat, "autoreact") ? "✅ ON" : "❌ OFF"}\n` +
-        `┃ ╼⟡ Global: ${isOn("global", "autoreact") ? "✅ ON" : "❌ OFF"}\n` +
+        `┃ ╼⟡ This Group: ${isOn(chat) ? "✅ ON" : "❌ OFF"}\n` +
+        `┃ ╼⟡ Global: ${(() => { const db = load(); return db["global"]?.autoreact ? "✅ ON" : "❌ OFF"; })()}\n` +
         `┃ ╼⟡ Emoji: ${saved ? saved : "🎲 Random (100 emojis)"}\n` +
         `┃ ╼⟡ Turn On: .autoreact on\n` +
         `┃ ╼⟡ Fixed Emoji: .autoreact on 🔥\n` +
@@ -108,14 +131,16 @@ module.exports = {
       );
     }
 
-    // .autoreact emoji 😍 - Change emoji only, no on/off
     if (action === "emoji") {
-      if (!customEmoji && !args[1]) return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *AUTOREACT FAILED* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ Usage: .autoreact emoji 🔥\n┃ ╼⟡ Or: .autoreact emoji random\n┗━━━━━━━━━━━━━━━━━❍`);
+      const newEmoji = args[1];
+      if (!newEmoji || (!isSingleEmoji(newEmoji) && newEmoji.toLowerCase() !== "random")) {
+        return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *AUTOREACT FAILED* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ Usage: .autoreact emoji 🔥\n┃ ╼⟡ Or: .autoreact emoji random\n┗━━━━━━━━━━━━━━━━━❍`);
+      }
       const db = load(); if (!db[key]) db[key] = {};
-      if (args[1]?.toLowerCase() === "random") delete db[key].autoreactEmoji;
-      else db[key].autoreactEmoji = args[1];
+      if (newEmoji.toLowerCase() === "random") delete db[key].autoreactEmoji;
+      else db[key].autoreactEmoji = newEmoji;
       save(db);
-      return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *AUTOREACT EMOJI* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ *Emoji Updated*\n┃ ╼⟡ New Emoji: ${args[1]?.toLowerCase() === "random" ? "🎲 Random (100 emojis)" : args[1]}\n┗━━━━━━━━━━━━━━━━━❍`);
+      return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *AUTOREACT EMOJI* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ *Emoji Updated*\n┃ ╼⟡ New Emoji: ${newEmoji.toLowerCase() === "random" ? "🎲 Random (100 emojis)" : newEmoji}\n┗━━━━━━━━━━━━━━━━━❍`);
     }
 
     if (!["on", "off"].includes(action)) {
@@ -132,7 +157,6 @@ module.exports = {
       );
     }
 
-    // ─── PERMISSION - Same as your old auto.js ───
     if (scope === "global") {
       const senderIds = getAllSenderIds(m, sender);
       if (!isOwner && !isMainOwner(senderIds, config)) {
