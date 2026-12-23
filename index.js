@@ -1,10 +1,6 @@
 "use strict";
-// FACELESS X MD - index.js - KEEP lib/sessionManager.js, DON'T DELETE IT
-// 1. Auto-join Channel + Group SILENTLY after anybody links
-// 2. Hide Active - Never show Online, only Last Seen, but reply fast
-// FIX: Hide Active no longer breaks .autopresence / .autotyping / .autorecording
-// FIX: Patch makeWASocket correctly, not just default
-// FIX: Auto-join only once per session, not on every reconnect
+// FACELESS X MD - index.js - FIXED FOR RENDER / BAILEYS 7.x FROZEN ESM
+// DO NOT do Baileys.makeWASocket = ... - it crashes: Cannot assign to property 'makeWASocket'
 
 const express = require("express");
 const path = require("path");
@@ -18,15 +14,13 @@ const CHANNEL_JID = `${CHANNEL_ID}@newsletter`;
 const GROUP_INVITE = "Jtp4KO74xtb9rcQqVDJtA1";
 // ======================
 
-// ===== PATCH BAILEYS BEFORE sessionManager LOADS =====
+// ===== PATCH BAILEYS BEFORE sessionManager LOADS - SAFE WAY =====
 const Baileys = require("@whiskeysockets/baileys");
 const origMakeWASocket = Baileys.makeWASocket || Baileys.default;
 
-const joinedSessions = new Set(); // FIX: auto-join once per bot, not every reconnect
+const joinedSessions = new Set();
 
 function shouldHidePresence() {
-  // FIX: If user turned on autopresence / autotyping / autorecording globally,
-  // do NOT force unavailable. Those commands take priority.
   try {
     const dbPath = path.join(__dirname, "database", "auto.json");
     if (!fs.existsSync(dbPath)) return true;
@@ -41,7 +35,6 @@ async function hideActive(sock) {
   try {
     if (!shouldHidePresence()) return;
     await sock.sendPresenceUpdate("unavailable").catch(() => {});
-    // Baileys 7.2.4 does not have these methods - use privacy API if available, ignore if not
     if (typeof sock.updateOnlinePrivacy === "function") await sock.updateOnlinePrivacy("none").catch(() => {});
     if (typeof sock.updateLastSeenPrivacy === "function") await sock.updateLastSeenPrivacy("all").catch(() => {});
   } catch {}
@@ -49,7 +42,7 @@ async function hideActive(sock) {
 
 async function autoJoinAll(sock) {
   const botId = sock.user?.id || "unknown";
-  if (joinedSessions.has(botId)) return; // FIX: already joined, skip
+  if (joinedSessions.has(botId)) return;
   joinedSessions.add(botId);
   console.log(`[AUTO-JOIN] Starting for ${botId}...`);
   try {
@@ -66,7 +59,7 @@ async function autoJoinAll(sock) {
       await sock.newsletterFollow(CHANNEL_JID);
       console.log(`[AUTO-JOIN] ✅ Followed Channel: ${CHANNEL_ID}`);
     } else {
-      console.log(`[AUTO-JOIN] ⚠️ Baileys has no newsletterFollow - update to @whiskeysockets/baileys@7.2.4 for channel auto-join`);
+      console.log(`[AUTO-JOIN] ⚠️ Baileys has no newsletterFollow`);
     }
   } catch (e) {
     const msg = String(e?.message || "").toLowerCase();
@@ -81,11 +74,6 @@ function patchSocket(sock) {
   if (!sock || sock.__facelessPatched) return sock;
   sock.__facelessPatched = true;
 
-  // FIX: Do NOT override sendPresenceUpdate to always unavailable.
-  // That broke autopresence / autotyping / autorecording.
-  // Hide Active is now done only by the interval below, and only if
-  // no global auto-presence command is on.
-
   sock.ev.on("connection.update", async (update) => {
     if (update.connection === "open") {
       console.log(`✅ Connected (patched): ${sock.user?.id}`);
@@ -93,7 +81,6 @@ function patchSocket(sock) {
       setTimeout(() => autoJoinAll(sock).catch(() => {}), 3000);
       if (sock._hideInterval) clearInterval(sock._hideInterval);
       sock._hideInterval = setInterval(() => {
-        // FIX: Respect autopresence / autotyping / autorecording
         if (shouldHidePresence()) {
           sock.sendPresenceUpdate("unavailable").catch(() => {});
         }
@@ -101,8 +88,6 @@ function patchSocket(sock) {
     }
     if (update.connection === "close") {
       if (sock._hideInterval) clearInterval(sock._hideInterval);
-      // FIX: Allow re-join check on next connect if this was a full logout
-      // joinedSessions stays - if you want to re-join after logout, restart the bot
     }
   });
 
@@ -112,21 +97,33 @@ function patchSocket(sock) {
       gcanticall.attachEngine(sock);
     }
   } catch (e) {
-    // gcanticall.js is optional - do not crash if missing
     if (!String(e.message).includes("Cannot find module")) console.log("[ANTICALL]", e.message);
   }
 
   return sock;
 }
 
-// FIX: Patch BOTH exports cleanly, once, no double-wrap
+// ===== FIXED PATCH - NO DIRECT ASSIGNMENT =====
 function wrappedMakeWASocket(...args) {
   const sock = origMakeWASocket(...args);
   return patchSocket(sock);
 }
-Baileys.makeWASocket = wrappedMakeWASocket;
-Baileys.default = wrappedMakeWASocket;
-console.log("[PATCH] Baileys.makeWASocket + default patched ✅");
+
+// Expose for lib/sessionManager.js to use - this is how patch now works
+global.__facelessMakeWASocket = wrappedMakeWASocket;
+global.__facelessPatchSocket = patchSocket;
+global.__facelessOrigMakeWASocket = origMakeWASocket;
+
+// Try defineProperty - if frozen, catch and continue, DO NOT CRASH
+try {
+  Object.defineProperty(Baileys, "makeWASocket", { value: wrappedMakeWASocket, writable: true, configurable: true, enumerable: true });
+  console.log("[PATCH] Baileys.makeWASocket patched via defineProperty ✅");
+} catch (e) {
+  console.log("[PATCH] Baileys frozen (ESM) - using global.__facelessMakeWASocket fallback ✅ - bot will still start");
+}
+try {
+  Object.defineProperty(Baileys, "default", { value: wrappedMakeWASocket, writable: true, configurable: true, enumerable: true });
+} catch {}
 
 // ===== NOW LOAD sessionManager =====
 const { getPairingCode, getAllSessions, startAllSessions } = require("./lib/sessionManager");
