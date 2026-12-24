@@ -1,15 +1,17 @@
-
 "use strict";
 
 // ╔══════════════════════════════════════╗
 // ║       FACELESS X MD - DIAMOND MENU   ║
+// ║              𖥂  V2  𖥂               ║
 // ╚══════════════════════════════════════╝
 
-const MENU_IMAGE = "https://i.postimg.cc/DzMnB7gc/file-000000006b4c821099c0cb9b93ea1c17.png";
+// 𖥂 BOT PFP - TOP 𖥂
+const BOT_PFP = "https://i.postimg.cc/DzMnB7gc/file-000000006b4c821099c0cb9b93ea1c17.png";
+const MENU_IMAGE = BOT_PFP;
 
 module.exports = {
   name: "menu",
-  aliases: ["help", "list", "cmd", "commands"],
+  aliases: ["help", "list", "cmd", "commands", "m"],
   desc: "Show FACELESS X MD command menu",
   category: "Main",
   ownerOnly: false,
@@ -29,17 +31,16 @@ module.exports = {
     }
 
     if (!reply) {
-      reply = async (t) =>
-        sock.sendMessage(from, { text: t }, { quoted: m });
+      reply = async (t) => sock.sendMessage(from, { text: t }, { quoted: m });
     }
 
     const sub = String(args[0] || "").toLowerCase();
     const p = ".";
 
-    const header = 
+    const header =
 `◈━━━◈━━━◈━━━◈━━━◈
 
-      𖤍 𝐅𝐀𝐂𝐄𝐋𝐄𝐒𝐒 𖤍
+      𖥂 𝐅𝐀𝐂𝐄𝐋𝐄𝐒𝐒 𖥂
 
 ╭═══〔 ◈ 〕═══╮
 ┃  𝐅𝐀𝐂𝐄𝐋𝐄𝐒𝐒 𝐗 𝐌𝐃
@@ -53,32 +54,28 @@ module.exports = {
 `
 ✧━━━━━━━━━━━━━━━━✧
 
-◈ 𝐅𝐀𝐂𝐄𝐋𝐄𝐒𝐒 𝐓𝐄𝐂𝐇 ◈
+◈ 𖥂 𝐅𝐀𝐂𝐄𝐋𝐄𝐒𝐒 𝐓𝐄𝐂𝐇 𖥂 ◈
 ◈━━━◈━━━◈━━━◈━━━◈`;
 
     async function sendMenu(content) {
       const text = `${header}\n\n${content}\n${footer}`;
-
+      let pfp = BOT_PFP;
       try {
-        await sock.sendMessage(
-          from,
-          {
-            image: { url:_image },
-            caption: text,
-            mimetype: "video/mp4",
-            fileName: "faceless-menu.mp4"
-          },
-          { quoted: m }
-        );
+        const live = await sock.profilePictureUrl(sock.user?.id, "image").catch(() => null);
+        if (live) pfp = live;
+      } catch {}
+      try {
+        await sock.sendMessage(from, { image: { url: pfp }, caption: text }, { quoted: m });
       } catch (err) {
         console.error("[FACELESS MENU IMAGE]", err.message);
-        await reply(text);
+        try { await sock.sendMessage(from, { image: { url: BOT_PFP }, caption: text }, { quoted: m }); }
+        catch { await reply(text); }
       }
     }
 
     function block(title, commands) {
       return (
-        `\n\n┏━━〔 ◈ ${title} ◈ 〕━━┓\n` +
+        `\n\n┏━━〔 𖥂 ${title} 𖥂 〕━━┓\n` +
         commands.map(cmd => `┃ ◈ ${cmd}`).join("\n") +
         `\n┗━━━━━━━━━━━━━━━━━━┛`
       );
@@ -89,7 +86,8 @@ module.exports = {
       return sendMenu(
         block("GROUP MANAGEMENT", [
           ".add 234xxxxxxxxxx",
-          ".delete",
+          ".delete - reply to msg / status",
+          ".d status - delete last status",
           ".kick @user",
           ".promote @user",
           ".demote @user",
@@ -115,6 +113,11 @@ module.exports = {
           ".antiforward on/off",
           ".antichannelforward on/off",
           ".antigroupstatus on/off",
+          ".ags2 on / warn / kick / warnkick / deletewarn",
+          ".ags2 allow @user - exempt from AGS2",
+          ".gstatus <text> - post to this group status",
+          ".gstatus all <text> - post to all groups status",
+          ".globalstatus <text> - post to all groups status",
           ".acceptrequest",
           ".approve",
           ".welcome on/off/test",
@@ -279,6 +282,8 @@ module.exports = {
           ".ownerprivacy show",
           ".ownerprivacy setup private",
           ".broadcast <text>",
+          ".globalstatus <text>",
+          ".gstatus all <text>",
           ".restart",
           ".shutdown",
           ".antibug on/off",
@@ -299,6 +304,9 @@ module.exports = {
           ".antiforward on/off",
           ".antichannelforward on/off",
           ".antigroupstatus on/off",
+          ".ags2 on / warn / kick / warnkick / deletewarn",
+          ".ags2 allow @user",
+          ".ags2 warns",
           ".statusmode warn/kick/delete/off",
           ".mute warn @user",
           ".mute unwarn @user",
@@ -306,6 +314,25 @@ module.exports = {
           ".mute delete on/off",
           ".automute 10m",
           ".autounmute 10m"
+        ])
+      );
+    }
+
+    // STATUS MENU - NEW
+    if (["status", "gcstatus", "gstatus"].includes(sub)) {
+      return sendMenu(
+        block("GROUP STATUS 𖥂", [
+          ".gstatus <text> - this group status",
+          ".gstatus all <text> - all groups status",
+          ".gstatus (reply to image/video)",
+          ".globalstatus <text> - all groups status",
+          ".globalstatus --test <text> - test 1 group",
+          ".d status - delete my last status",
+          ".d - delete last status / replied msg",
+          ".antigroupstatus on/off - block others status",
+          ".ags2 deletewarn - delete + warn others",
+          ".ags2 warnkick - warn 3x then kick",
+          ".ags2 allow @user - exempt user"
         ])
       );
     }
@@ -331,14 +358,16 @@ module.exports = {
 
     // MAIN MENU
     const main = [
-      "╭────〔 ◈ BOT INFORMATION ◈ 〕────╮",
-      "┃ ◈ Name: FACELESS X MD",
-      "┃ ◈ Developer: FACELESS TECH",
-      "┃ ◈ Platform: WhatsApp",
-      `┃ ◈ Prefix: ${p}`,
-      "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯",
-
-      "╭────〔 ◈ MENU CATEGORIES ◈ 〕────╮",
+      𖥂 BOT INFORMATION 
+      "╭────〔 𖥂 〕────╮",
+      "┃◈ Name: *FACELESS X MD*",
+      "┃◈ Developer: *Faceless*",
+      "┃◈ Platform: *WhatsApp*",
+      `┃◈ Prefix: ${p}`,
+      "╰━━━━━━━━━━━━━━━━━━╯",
+      "",
+      𖥂 MENU CATEGORIES 𖥂
+      "╭──〔   💝  💝 〕───╮",
       "┃ ◈ .menu group",
       "┃ ◈ .menu download",
       "┃ ◈ .menu ai",
@@ -346,176 +375,59 @@ module.exports = {
       "┃ ◈ .menu tools",
       "┃ ◈ .menu owner",
       "┃ ◈ .menu protect",
+      "┃ ◈ .menu status - NEW 𖥂",
       "┃ ◈ .menu fun",
-      "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯"
+      "╰━━━━━━━━━━━━━━━━━━━╯"
     ];
 
     const sections = [
-      block("GENERAL", [
-        ".menu",
-        ".ping",
-        ".uptime",
-        ".info",
-        ".creator",
-        ".repo"
-      ]),
+      block("GENERAL", [".menu", ".ping", ".uptime", ".info", ".creator", ".repo"]),
 
       block("GROUP MANAGEMENT", [
-        ".add",
-        ".delete",
-        ".mute",
-        ".unmute",
-        ".warn",
-        ".unwarn",
-        ".kick",
-        ".ban",
-        ".unban",
-        ".promote",
-        ".demote",
-        ".promoteall yes",
-        ".demoteall yes",
-        ".admins",
-        ".tagall",
-        ".hidetag",
-        ".ghosttag",
-        ".activetag",
-        ".inactivetag",
-        ".inactivekick",
-        ".welcome on/off",
-        ".goodbye on/off",
-        ".antilink on/off",
-        ".antigroupstatus on/off",
-        ".acceptrequest",
-        ".approve",
-        ".banlist",
-        ".mutelist",
-        ".groupinfo",
-        ".invite",
-        ".close",
-        ".open",
-        ".lock",
-        ".unlock",
-        ".leave",
-        ".revoke",
-        ".setname",
-        ".setdesc",
-        ".setgcpfp",
-        ".getgcdp",
-        ".pin",
-        ".unpin",
-        ".addtheme",
-        ".removetheme"
+        ".add", ".delete", ".d status", ".mute", ".unmute", ".warn", ".unwarn",
+        ".kick", ".ban", ".unban", ".promote", ".demote", ".promoteall yes",
+        ".demoteall yes", ".admins", ".tagall", ".hidetag", ".ghosttag",
+        ".activetag", ".inactivetag", ".inactivekick", ".welcome on/off",
+        ".goodbye on/off", ".antilink on/off", ".antigroupstatus on/off",
+        ".ags2 on / warn / kick", ".acceptrequest", ".approve", ".banlist",
+        ".mutelist", ".groupinfo", ".invite", ".close", ".open", ".lock",
+        ".unlock", ".leave", ".revoke", ".setname", ".setdesc", ".setgcpfp",
+        ".getgcdp", ".pin", ".unpin", ".addtheme", ".removetheme"
+      ]),
+
+      block("GROUP STATUS 𖥂", [
+        ".gstatus <text>", ".gstatus all <text>",
+        ".globalstatus <text>", ".d status", ".ags2 deletewarn"
       ]),
 
       block("AUTOMATION", [
-        ".autoreact",
-        ".autopresence",
-        ".autoread",
-        ".autorecord",
-        ".autostatusview",
-        ".autostatuslike",
-        ".autotyping",
-        ".automute",
-        ".autounmute",
-        ".statusmode"
+        ".autoreact", ".autopresence", ".autoread", ".autorecord",
+        ".autostatusview", ".autostatuslike", ".autotyping",
+        ".automute", ".autounmute", ".statusmode"
       ]),
 
       block("DOWNLOADS", [
-        ".play",
-        ".shazam",
-        ".movie",
-        ".animevideo",
-        ".download",
-        ".tiktok",
-        ".instagram",
-        ".facebook",
-        ".pinterest",
-        ".youtube",
-        ".media",
-        ".tourl"
+        ".play", ".shazam", ".movie", ".animevideo", ".download",
+        ".tiktok", ".instagram", ".facebook", ".pinterest", ".youtube", ".media", ".tourl"
       ]),
 
       block("AI AND MEDIA", [
-        ".ai",
-        ".image",
-        ".imagecreation",
-        ".videocreation",
-        ".videoediting",
-        ".imageediting",
-        ".photoediting",
-        ".sticker",
-        ".toimage",
-        ".toimg",
-        ".tourl",
-        ".fancy",
-        ".font",
-        ".anime",
-        ".kaomoji"
+        ".ai", ".image", ".imagecreation", ".videocreation",
+        ".videoediting", ".imageediting", ".photoediting",
+        ".sticker", ".toimage", ".toimg", ".tourl", ".fancy", ".font", ".anime", ".kaomoji"
       ]),
 
-      block("TOOLS", [
-        ".tools",
-        ".search",
-        ".getjid",
-        ".getlid",
-        ".github",
-        ".ss",
-        ".vv",
-        ".ringtone",
-        ".reaction"
-      ]),
+      block("TOOLS", [".tools", ".search", ".getjid", ".getlid", ".github", ".ss", ".vv", ".ringtone", ".reaction"]),
 
-      block("FUN AND ENTERTAINMENT", [
-        ".fakechat Name | message",
-        ".meme top | bottom",
-        ".gif funny cat",
-        ".logo fire FACELESS",
-        ".logo1 FACELESS"
-      ]),
+      block("FUN AND ENTERTAINMENT", [".fakechat Name | message", ".meme top | bottom", ".gif funny cat", ".logo fire FACELESS", ".logo1 FACELESS"]),
 
-      block("PROTECTION", [
-        ".antibug on/off",
-        ".antigcbug on/off",
-        ".antiforward on/off",
-        ".antichannelforward on/off"
-      ]),
+      block("PROTECTION", [".antibug on/off", ".antigcbug on/off", ".antiforward on/off", ".antichannelforward on/off", ".ags2 on/off"]),
 
-      block("BOT SETTINGS", [
-        ".setpp",
-        ".setdesc",
-        ".setname",
-        ".botname",
-        ".botbio",
-        ".botinfo",
-        ".prefix",
-        ".mode",
-        ".private",
-        ".public",
-        ".ownerprivacy",
-        ".chatbot",
-        ".restart",
-        ".shutdown"
-      ]),
+      block("BOT SETTINGS", [".setpp", ".setdesc", ".setname", ".botname", ".botbio", ".botinfo", ".prefix", ".mode", ".private", ".public", ".ownerprivacy", ".chatbot", ".restart", ".shutdown"]),
 
-      block("OWNER AND ADVANCED", [
-        ".broadcast",
-        ".boomspam",
-        ".gcanticall",
-        ".global",
-        ".hijacked",
-        ".nameedit",
-        ".kickinactive",
-        ".addsudo",
-        ".desudo",
-        ".listsudo",
-        ".sudo"
-      ])
+      block("OWNER AND ADVANCED", [".broadcast", ".boomspam", ".gcanticall", ".global", ".hijacked", ".nameedit", ".kickinactive", ".addsudo", ".desudo", ".listsudo", ".sudo"])
     ];
 
-    return sendMenu(
-      main.join("\n") +
-      sections.join("") +
-      "\n\n◈ 𝐏𝐎𝐖𝐄𝐑𝐄𝐃 𝐁𝐘 𝐅𝐀𝐂𝐄𝐋𝐄𝐒𝐒 𝐓𝐄𝐂𝐇"
-    );
+    return sendMenu(main.join("\n") + sections.join("") + "\n\n◈ 𖥂 𝐏𝐎𝐖𝐄𝐑𝐄𝐃 𝐁𝐘 𝐅𝐀𝐂𝐄𝐋𝐄𝐒𝐒 𝐓𝐄𝐂𝐇 𖥂");
   }
 };
