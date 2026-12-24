@@ -2,7 +2,7 @@
 // Commands/antichannelforward.js - FACELESS X MD - ANTI CHANNEL FORWARD
 // .antichannelforward on / off - Group only, Admin only
 // Blocks messages forwarded FROM A CHANNEL / NEWSLETTER only
-// Normal forwards from friends still allowed
+// Normal ping forwards from friends still allowed
 
 const fs = require("fs");
 const path = require("path");
