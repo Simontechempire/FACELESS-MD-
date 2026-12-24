@@ -75,7 +75,7 @@ module.exports = {
       return (
         `\n\n┏━━〔 𖥂 ${title} 𖥂 〕━━┓\n` +
         commands.map(cmd => `┃ ◈ ${cmd}`).join("\n") +
-        `\n┗━━━━━━━━━━━━━━━━━━┛`
+        `\n┗━━━━━━━━━━━━━━━┛`
       );
     }
 
@@ -199,12 +199,12 @@ module.exports = {
     // ✅ FIXED - these 2 lines were NOT in quotes before, that crashed the bot
     const main = [
       "𖥂 BOT INFORMATION 𖥂",
-      "╭────〔 𖥂 〕────╮",
+      "╭───〔 𖥂 〕────╮",
       "┃ ◈ Name: BOT FACELESS MD",
       "┃ ◈ Developer: FACELESS",
       "┃ ◈ Platform: WhatsApp",
       `┃ ◈ Prefix: ${p}`,
-      "╰━━━━━━━━━━━━━━━━━━╯",
+      "╰━━━━━━━━━━━━━━━━╯",
       "",
       "𖥂 MENU CATEGORIES 𖥂",
       "╭──〔 💝 💝 〕───╮",
@@ -217,7 +217,7 @@ module.exports = {
       "┃ ◈ .menu protect",
       "┃ ◈ .menu status - NEW 𖥂",
       "┃ ◈ .menu fun",
-      "╰━━━━━━━━━━━━━━━━━━━╯"
+      "╰━━━━━━━━━━━━━━━━╯"
     ];
 
     const sections = [
