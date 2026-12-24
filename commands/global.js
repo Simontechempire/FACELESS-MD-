@@ -1,122 +1,79 @@
-"use strict";
-// Commands/globalstatus.js - FACELESS X MD - FIXED
-// Post to ALL groups status - Text / Image / Video / Audio / VN - Owner only
-
-const { generateWAMessageContent, generateWAMessageFromContent } = require("@whiskeysockets/baileys");
+import fs from 'fs';
+import path from 'path';
 
 function toSC(s){
-  const mp={a:'ᴀ',b:'ʙ',c:'ᴄ',d:'ᴅ',e:'ᴇ',f:'ғ',g:'ɢ',h:'ʜ',i:'ɪ',j:'ᴊ',k:'ᴋ',l:'ʟ',m:'ᴍ',n:'ɴ',o:'ᴏ',p:'ᴘ',q:'ǫ',r:'ʀ',s:'ꜱ',t:'ᴛ',u:'ᴜ',v:'ᴠ',w:'ᴡ',x:'x',y:'ʏ',z:'ᴢ'};
+  const mp={a:'ᴀ',b:'ʙ',c:'ᴄ',d:'ᴅ',e:'ᴇ',f:'ғ',g:'ɢ',h:'ʜ',i:'ɪ',j:'ᴊ',k:'ᴋ',l:'ʟ',m:'ᴍ',n:'ɴ',o:'ᴏ',p:'ᴘ',q:'ǫ',r:'ʀ',s:'s',t:'ᴛ',u:'ᴜ',v:'ᴠ',w:'ᴡ',x:'x',y:'ʏ',z:'ᴢ'};
   return String(s).toLowerCase().split('').map(c=>mp[c]||c).join('');
 }
-function digits(v){ return String(v||"").split("@")[0].split(":")[0].replace(/\D/g,""); }
 
-module.exports = {
+function saveSentKey(gid, key){
+  try{
+    const f = path.join(process.cwd(), 'database', 'last_globalstatus.json');
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    let arr = [];
+    try{ arr = JSON.parse(fs.readFileSync(f, 'utf8')); }catch{}
+    arr.unshift({ key, group: gid, time: Date.now() });
+    fs.writeFileSync(f, JSON.stringify(arr.slice(0, 50), null, 2));
+  }catch{}
+}
+
+export default {
   name: 'globalstatus',
-  aliases: ['poststatus','mystatus'],
-  desc: 'Post status to all groups - Text/Audio/VN/Image/Video',
-  category: 'Owner',
-  ownerOnly: true,
+  aliases: ['poststatus', 'mystatus', 'global', 'broadcast'],
+  execute: async (sock, m, args) => {
+    try {
+      if (!m.isOwner && !m.isSubBotOwner) return await sock.sendMessage(m.chat, { text: `🔐 ${toSC('owner only')}` }, { quoted: m });
 
-  execute: async (a,b,c) => {
-    let sock,m,args,from,sender,isOwner,config,reply;
-    if(a && a.sock){ ({sock,m,args=[],from,sender,isOwner,config,reply}=a); }
-    else { sock=a; m=b; const ctx=c||{}; args=ctx.args||[]; from=ctx.from||m?.chat||m?.from; sender=ctx.sender||m?.sender; isOwner=ctx.isOwner||m?.isOwner; config=ctx.config; reply=ctx.reply||m?.reply; }
-    if(!reply) reply=async(txt)=>await sock.sendMessage(from,{text:txt},{quoted:m});
-    if(!config) config={mainOwner:[]};
+      const testMode = args?.[0] === '--test';
+      const messageArgs = testMode ? args.slice(1) : args;
+      const text = messageArgs.join(' ') || m.quoted?.text || '';
+      const q = m.quoted?.message || m.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+      const isImage = !!(m.message?.imageMessage || q?.imageMessage);
+      const isVideo = !!(m.message?.videoMessage || q?.videoMessage);
 
-    try{
-      // --- FIXED OWNER CHECK: use loader's isOwner + fromMe + mainOwner list ---
-      const senderIds = new Set([digits(sender), digits(m?.sender), digits(m?.key?.participant)].filter(Boolean));
-      const mainOwners = [...(config.mainOwner||[]), process.env.MAIN_OWNER||"", process.env.OWNER_NUMBER||""].map(digits).filter(Boolean);
-      const isBotOwner = m?.key?.fromMe || isOwner || [...senderIds].some(d=>mainOwners.includes(d) || d===digits(sock.user?.id));
-      if(!isBotOwner) return await reply(`🔐 ${toSC('owner only - main + paired')}`);
+      if (!text && !isImage && !isVideo) return await sock.sendMessage(m.chat, { text: `${toSC('usage')}:\n.globalstatus hello\n.globalstatus --test hello\n.globalstatus --test (reply to media)` }, { quoted: m });
 
-      let testMode=false, delayMs=1500, exclude=[], cleanArgs=[];
-      for(let i=0;i<args.length;i++){
-        if(args[i]==='--test') testMode=true;
-        else if(args[i]==='--delay' && args[i+1]){ delayMs=parseInt(args[i+1])||1500; i++; }
-        else if(args[i]==='--exclude' && args[i+1]){ exclude.push(args[i+1].toLowerCase()); i++; }
-        else cleanArgs.push(args[i]);
-      }
-
-      // --- FIXED CONTENT: own > quoted, strip .globalstatus from caption ---
-      const msg=m.message||{};
-      const ctxInfo=msg.extendedTextMessage?.contextInfo || msg.imageMessage?.contextInfo || msg.videoMessage?.contextInfo || msg.audioMessage?.contextInfo || {};
-      const qMsg=ctxInfo.quotedMessage||null;
-      let text=cleanArgs.join(' ').trim().replace(/^\.globalstatus\s*/i,'').trim();
-      if(!text) text = msg.imageMessage?.caption?.replace(/^\.globalstatus\s*/i,'').trim() || msg.videoMessage?.caption?.replace(/^\.globalstatus\s*/i,'').trim() || msg.conversation?.replace(/^\.globalstatus\s*/i,'').trim() || msg.extendedTextMessage?.text?.replace(/^\.globalstatus\s*/i,'').trim() || "";
-
-      let type="text", isPtt=false, targetMsg=null;
-      if(msg.imageMessage){ type="image"; targetMsg=m; }
-      else if(msg.videoMessage){ type="video"; targetMsg=m; }
-      else if(msg.audioMessage){ type="audio"; targetMsg=m; isPtt=!!msg.audioMessage.ptt; }
-      else if(qMsg?.imageMessage){ type="image"; targetMsg={ key:{ remoteJid:from, id:ctxInfo.stanzaId, participant:ctxInfo.participant, fromMe:false }, message:qMsg }; if(!text) text=qMsg.imageMessage.caption||""; }
-      else if(qMsg?.videoMessage){ type="video"; targetMsg={ key:{ remoteJid:from, id:ctxInfo.stanzaId, participant:ctxInfo.participant, fromMe:false }, message:qMsg }; if(!text) text=qMsg.videoMessage.caption||""; }
-      else if(qMsg?.audioMessage){ type="audio"; isPtt=!!qMsg.audioMessage.ptt; targetMsg={ key:{ remoteJid:from, id:ctxInfo.stanzaId, participant:ctxInfo.participant, fromMe:false }, message:qMsg }; }
-      else if(qMsg?.conversation || qMsg?.extendedTextMessage?.text){ type="text"; if(!text) text=qMsg.conversation||qMsg.extendedTextMessage?.text||""; }
-
-      if(!text && type==="text"){
-        return await reply(`┏━━━━━━━━━━━━━━━━━❍\n┃ 📡 ${toSC('global status')}\n┃\n┗━━━━━━━━━━━━━━━━━❍\n┃ ${toSC('usage')}:\n┃ ├╼⟡ .globalstatus hello everyone\n┃ ├╼⟡ Send image + caption .globalstatus\n┃ ├╼⟡ Send voice note + .globalstatus\n┃ ├╼⟡ Reply to image/video/audio + .globalstatus hello\n┃ ├╼⟡ .globalstatus --test hello\n┃ ├╼⟡ .globalstatus --delay 3000 hello\n┗━━━━━━━━━━━━━━━━━❍`);
-      }
-
-      let buffer=null;
-      if(type!=="text"){
-        await reply(`⏳ ${toSC('downloading media...')}`);
-        try{
-          buffer = Buffer.from(await sock.downloadMediaMessage(targetMsg, 'buffer', {}, { logger:{level:"silent"}, reuploadRequest: sock.updateMediaMessage }));
-        }catch(e){
-          console.log('[GLOBALSTATUS DOWNLOAD FAIL]', e.message);
-          throw new Error('Could not download media - send it again and try');
+      let buffer = null;
+      if (isImage || isVideo) {
+        const { downloadMediaMessage } = await import('@whiskeysockets/baileys');
+        let target = m.message?.imageMessage || m.message?.videoMessage ? m : m.quoted;
+        if (!target && m.message?.extendedTextMessage?.contextInfo?.quotedMessage) {
+          const ctx = m.message.extendedTextMessage.contextInfo;
+          target = { key: { remoteJid: m.chat, id: ctx.stanzaId, participant: ctx.participant }, message: ctx.quotedMessage };
         }
-        if(!buffer?.length) throw new Error('Empty media download');
+        if (!target) throw new Error('Could not locate the media message');
+        buffer = Buffer.from(await downloadMediaMessage(target, 'buffer', {}, { logger: sock.logger, reuploadRequest: sock.updateMediaMessage }));
       }
 
-      const contentOptions={ upload: sock.waUploadToServer };
-      let inner;
-      if(type==="image") inner=await generateWAMessageContent({image:buffer, caption:text}, contentOptions);
-      else if(type==="video") inner=await generateWAMessageContent({video:buffer, caption:text, mimetype:'video/mp4'}, contentOptions);
-      else if(type==="audio") inner=await generateWAMessageContent({audio:buffer, mimetype:'audio/mpeg', ptt:isPtt}, contentOptions);
-      else inner=await generateWAMessageContent({conversation:text}, contentOptions);
+      const { generateWAMessageContent, generateWAMessageFromContent } = await import('@whiskeysockets/baileys');
+      const contentOptions = { upload: sock.waUploadToServer, logger: sock.logger || console, getUrlInfo: async () => undefined };
+      let innerMessage;
+      if (isImage) innerMessage = await generateWAMessageContent({ image: buffer, caption: text }, contentOptions);
+      else if (isVideo) innerMessage = await generateWAMessageContent({ video: buffer, caption: text, mimetype: 'video/mp4' }, contentOptions);
+      else innerMessage = await generateWAMessageContent({ text }, contentOptions);
 
       const all = await sock.groupFetchAllParticipating();
-      let groups = Object.values(all||{});
-      if(exclude.length) groups = groups.filter(g=>!exclude.some(ex=>(g.subject||"").toLowerCase().includes(ex)));
-      if(!groups.length) return await reply(`❌ ${toSC('no groups found')}`);
-      if(testMode) groups = groups.slice(0,1);
-      await reply(`📡 ${toSC('posting to')} ${groups.length} ${toSC('groups...')}\n${toSC('type')}: ${type.toUpperCase()}${type==="audio"&&isPtt?" (VOICE NOTE)":""}\n${toSC('delay')}: ${delayMs}ms`);
+      let groups = Object.values(all || {});
+      if (!groups.length) return await sock.sendMessage(m.chat, { text: `❌ ${toSC('no groups found')}` }, { quoted: m });
+      if (testMode) groups = groups.slice(0, 1);
 
-      let sent=0, failed=0, fallback=0; const failedGroups=[];
-      for(const g of groups){
-        let ok=false;
-        try{
-          const outer = generateWAMessageFromContent(g.id, {
-            groupStatusMessageV2: {
-              groupJid: g.id,
-              message: inner.message,
-              messageContextInfo: { groupMention:{ groupJid: g.id } }
-            }
-          }, { userJid: sock.user?.id });
-          await sock.relayMessage(g.id, outer.message, { messageId: outer.key.id });
-          ok=true; sent++;
-          console.log('[GROUP STATUS SENT]', g.subject||g.id);
-        }catch(err){
-          console.log('[GROUP STATUS V2 FAILED]', g.id, err?.message);
-          try{
-            if(type==="image") await sock.sendMessage(g.id, { image:buffer, caption:text||"📡 Status" });
-            else if(type==="video") await sock.sendMessage(g.id, { video:buffer, caption:text||"📡 Status", mimetype:'video/mp4' });
-            else if(type==="audio") await sock.sendMessage(g.id, { audio:buffer, mimetype:'audio/mpeg', ptt:isPtt });
-            else await sock.sendMessage(g.id, { text });
-            fallback++; sent++; ok=true;
-            console.log('[GROUP STATUS FALLBACK SENT]', g.subject||g.id);
-          }catch(e2){ console.log('[GROUP STATUS FALLBACK FAILED]', g.id, e2.message); }
-        }
-        if(!ok){ failed++; failedGroups.push(g.subject||g.id); }
-        await new Promise(r=>setTimeout(r, delayMs));
+      let sent = 0, failed = 0;
+      for (const g of groups) {
+        try {
+          const outer = generateWAMessageFromContent(g.id, { groupStatusMessageV2: { message: innerMessage } }, { userJid: sock.user?.id });
+          await sock.relayMessage(g.id, outer.message, { messageId: outer.key.id, additionalNodes: [{ tag: 'meta', attrs: { is_group_status: 'true', origin: 'group_status' } }] });
+          saveSentKey(g.id, outer.key);
+          sent++;
+          console.log('[GROUP STATUS SENT]', g.subject || g.id);
+          await new Promise(resolve => setTimeout(resolve, 1500));
+        } catch (err) { failed++; console.log('[GROUP STATUS FAILED]', g.id, err?.message || err); }
       }
-      return await reply(`┏━━━━━━━━━━━━━━━━━❍\n┃ 📡 ${toSC('group status done')}\n┃\n┗━━━━━━━━━━━━━━━━━❍\n┃ ${toSC('groups')}: ${sent}/${groups.length}\n┃ ${toSC('via status')}: ${sent-fallback}\n┃ ${toSC('via normal post')}: ${fallback}\n┃ ${toSC('failed')}: ${failed}\n${failedGroups.length?`┃ ${toSC('failed groups')}: ${failedGroups.slice(0,5).join(', ')}\n`:''}┃ ${toSC('check group info status section')}\n┗━━━━━━━━━━━━━━━━━❍`);
-    }catch(err){
+
+      const resultText = testMode ? 'test request sent to one group' : 'group status requests sent';
+      return await sock.sendMessage(m.chat, { text: `📡 ${toSC(resultText)}\n${toSC('groups')}: ${sent}/${groups.length}\n${toSC('failed')}: ${failed}\n\n${toSC('check the group info status section to verify')}\n> ${toSC('delete with')} .d status` }, { quoted: m });
+    } catch (err) {
       console.log('[GLOBAL STATUS ERROR]', err);
-      return await reply(`❌ ${toSC('global status error')}\n${String(err.message||err).slice(0,300)}`);
+      return await sock.sendMessage(m.chat, { text: `❌ ${toSC('global status error')}\n${err.message}` }, { quoted: m });
     }
   }
 };
