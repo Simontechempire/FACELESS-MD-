@@ -1,7 +1,8 @@
 "use strict";
-// Commands/welcome.js - FACELESS X MD - Welcome & Goodbye - OFF by default
+// Commands/wlc.js - FACELESS X MD - Welcome & Goodbye - OFF by default
 // .welcome on / off - .goodbye on / off
-// One file only. Attaches engine via onMessage, because your loader calls onMessage for all commands.
+// REAL ENGINE INSIDE THIS FILE ONLY - no sessionManager edit needed
+// Join = welcome instantly, no delay. Image = GC PFP at top.
 
 const fs = require("fs");
 const path = require("path");
@@ -19,13 +20,42 @@ function setChat(jid, data) {
 }
 
 function welcomeText(user, groupName, count) {
-  return `╭━━━〔 ✨ NEW MEMBER 〕━━━╮\n\n   🦋 WELCOME TO THE FAMILY 🦋\n\n  👤 Name: @${user}\n  🌸 Group: ${groupName}\n  💌 Member: ${count}\n\n  🎉 A fresh face, a new vibe!\n  📌 Read the group rules.\n  🤝 Respect every member.\n  💬 Stay active and have fun.\n\n  ❤️ MAKE YOURSELF AT HOME!\n\n╰━━━━━━━━━━━━━━━━━━╯`;
-}
-function goodbyeText(user, groupName) {
-  return `╭━━━〔 🥀 MEMBER LEFT 〕━━━╮\n\n      💔 GOODBYE & TAKE CARE 💔\n\n  👤 Name: @${user}\n  🌸 Group: ${groupName}\n\n  😔 Someone has left the family.\n  🌹 Thanks for being part of us.\n  💫 Wishing you happiness and success.\n\n       ❤️ UNTIL WE MEET AGAIN!\n\n╰━━━━━━━━━━━━━━━━━━╯`;
+  return `╭─❏ 𖥂𖥂「 WELCOME 」𖥂𖥂
+│
+│  🦋 𝐖𝐄𝐋𝐂𝐎𝐌𝐄 𝐓𝐎 𝐓𝐇𝐄 𝐅𝐀𝐌𝐈𝐋𝐘 🦋
+│
+│  👤 Name: @${user}
+│  🌸 Group: ${groupName}
+│  💌 Member: #${count}
+│
+│  🎉 A fresh face, a new vibe!
+│  📌 Read the group rules.
+│  🤝 Respect every member.
+│  💬 Stay active and have fun.
+│
+│  ❤️ 𝐌𝐀𝐊𝐄 𝐘𝐎𝐔𝐑𝐒𝐄𝐋𝐅 𝐀𝐓 𝐇𝐎𝐌𝐄!
+╰───────────────
+> ©𝐏𝐨𝐰𝐞𝐫𝐞𝐝 𝐁𝐲 𝐅𝐚𝐜𝐞𝐥𝐞𝐬𝐬`;
 }
 
-// FIX: Attach via onMessage, not attachEngine - your loader never calls attachEngine
+function goodbyeText(user, groupName) {
+  return `╭─❏ 𖥂𖥂「 GOODBYE 」𖥂𖥂
+│
+│  💔 𝐆𝐎𝐎𝐃𝐁𝐘𝐄 & 𝐓𝐀𝐊𝐄 𝐂𝐀𝐑𝐄 💔
+│
+│  👤 Name: @${user}
+│  🌸 Group: ${groupName}
+│
+│  😔 Someone has left the family.
+│  🌹 Thanks for being part of us.
+│  💫 Wishing you happiness and success.
+│
+│  ❤️ 𝐔𝐍𝐓𝐈𝐋 𝐖𝐄 𝐌𝐄𝐄𝐓 𝐀𝐆𝐀𝐈𝐍!
+╰───────────────
+> ©𝐏𝐨𝐰𝐞𝐫𝐞𝐝 𝐁𝐲 𝐅𝐚𝐜𝐞𝐥𝐞𝐬𝐬`;
+}
+
+// ===== REAL ENGINE - attaches once per sock =====
 function attach(sock) {
   if (!sock || !sock.ev) return;
   if (sock.__wlcLoaded) return;
@@ -35,37 +65,44 @@ function attach(sock) {
     try {
       const jid = update.id;
       if (!jid || !jid.endsWith("@g.us")) return;
+      if (!update.participants?.length) return;
+      if (update.action !== "add" && update.action !== "remove" && update.action !== "leave") return;
+
       const cfg = loadDB()[jid];
       if (!cfg) return;
-      if (!cfg.welcome && !cfg.goodbye) return;
+      if (update.action === "add" && !cfg.welcome) return;
+      if ((update.action === "remove" || update.action === "leave") && !cfg.goodbye) return;
 
-      let groupName = "Group";
-      let count = 0;
-      try {
-        const meta = await sock.groupMetadata(jid);
-        groupName = meta.subject || "Group";
-        count = meta.participants?.length || 0;
-      } catch {}
+      // NO DELAY - fetch everything in parallel, don't wait one by one
+      const [meta, gcPfp] = await Promise.all([
+        sock.groupMetadata(jid).catch(() => null),
+        sock.profilePictureUrl(jid, "image").catch(() => null) // GC PFP AT TOP
+      ]);
 
-      for (const p of update.participants || []) {
+      const groupName = meta?.subject || "Group";
+      const count = meta?.participants?.length || 0;
+
+      // Send for each joiner, don't block each other
+      for (const p of update.participants) {
         const num = digits(p);
-        let pp = null;
-        try { pp = await sock.profilePictureUrl(p, "image"); } catch {}
+        const isJoin = update.action === "add";
+        const txt = isJoin ? welcomeText(num, groupName, count) : goodbyeText(num, groupName);
 
-        if (update.action === "add" && cfg.welcome) {
-          const txt = welcomeText(num, groupName, count);
-          if (pp) await sock.sendMessage(jid, { image: { url: pp }, caption: txt, mentions: [p] }).catch(() => sock.sendMessage(jid, { text: txt, mentions: [p] }));
-          else await sock.sendMessage(jid, { text: txt, mentions: [p] }).catch(() => {});
+        // GC PFP AT TOP - if GC has no PFP, fallback to member PFP, then text only
+        let img = gcPfp;
+        if (!img) {
+          try { img = await sock.profilePictureUrl(p, "image"); } catch { img = null; }
         }
-        if ((update.action === "remove" || update.action === "leave") && cfg.goodbye) {
-          const txt = goodbyeText(num, groupName);
-          if (pp) await sock.sendMessage(jid, { image: { url: pp }, caption: txt, mentions: [p] }).catch(() => sock.sendMessage(jid, { text: txt, mentions: [p] }));
-          else await sock.sendMessage(jid, { text: txt, mentions: [p] }).catch(() => {});
+
+        if (img) {
+          await sock.sendMessage(jid, { image: { url: img }, caption: txt, mentions: [p] }).catch(() => sock.sendMessage(jid, { text: txt, mentions: [p] }).catch(() => {}));
+        } else {
+          await sock.sendMessage(jid, { text: txt, mentions: [p] }).catch(() => {});
         }
       }
     } catch (e) { console.log("[WLC]", e.message); }
   });
-  console.log("[WLC] Welcome & Goodbye loaded - OFF by default");
+  console.log("[WLC] Welcome & Goodbye engine loaded - OFF by default, GC PFP at top");
 }
 
 function getCmdName(m) {
@@ -76,10 +113,12 @@ function getCmdName(m) {
 module.exports = {
   name: "welcome",
   aliases: ["gcwelcome", "gcgoodbye", "goodbye", "wlc"],
-  desc: "Welcome & Goodbye - OFF by default, per group",
+  desc: "Welcome & Goodbye - OFF by default, per group, GC PFP at top",
   category: "Group",
   ownerOnly: false,
 
+  // Your loader calls onMessage for all commands - this is what attaches the engine
+  // It runs on EVERY message, so engine attaches on first message after restart
   onMessage: async ({ sock }) => { attach(sock); },
 
   execute: async (a, b, c) => {
@@ -92,7 +131,6 @@ module.exports = {
 
     if (!from.endsWith("@g.us")) return reply("❌ Only works in groups");
 
-    // Admin check - real, not hardcoded number
     let isAdmin = false;
     try {
       const meta = await sock.groupMetadata(from);
@@ -110,8 +148,18 @@ module.exports = {
     const key = isGoodbye ? "goodbye" : "welcome";
     const label = isGoodbye ? "🥀 Goodbye" : "🎀 Welcome";
 
-    if (!input) return reply(`${label}: ${cfg[key] ? "ON ✅" : "OFF ❌"}\n\n.${isGoodbye ? "goodbye" : "welcome"} on - ON for THIS group only\n.${isGoodbye ? "goodbye" : "welcome"} off - OFF`);
-    if (input !== "on" && input !== "off") return reply(`Usage: .${isGoodbye ? "goodbye" : "welcome"} on / off`);
+    // .welcome test - test instantly with your own PFP
+    if (input === "test") {
+      const meta = await sock.groupMetadata(from).catch(() => null);
+      const gcPfp = await sock.profilePictureUrl(from, "image").catch(() => null);
+      const txt = isGoodbye ? goodbyeText(digits(sender), meta?.subject || "Group") : welcomeText(digits(sender), meta?.subject || "Group", meta?.participants?.length || 0);
+      if (gcPfp) await sock.sendMessage(from, { image: { url: gcPfp }, caption: txt, mentions: [sender] });
+      else await sock.sendMessage(from, { text: txt, mentions: [sender] });
+      return;
+    }
+
+    if (!input) return reply(`${label}: ${cfg[key] ? "ON ✅" : "OFF ❌"}\n\n.${isGoodbye ? "goodbye" : "welcome"} on - ON for THIS group only\n.${isGoodbye ? "goodbye" : "welcome"} off - OFF\n.${isGoodbye ? "goodbye" : "welcome"} test - test now`);
+    if (input !== "on" && input !== "off") return reply(`Usage: .${isGoodbye ? "goodbye" : "welcome"} on / off / test`);
 
     setChat(from, { [key]: input === "on" });
     return reply(`${label} ${input === "on" ? "ENABLED ✅ for THIS group only" : "DISABLED ❌"}`);
