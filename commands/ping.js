@@ -1,40 +1,21 @@
+"use strict";
+// Commands/ping2.js - .ping2 - REAL latency
 module.exports = {
   name: "ping",
-  aliases: ["p", "speed"],
-  desc: "Check bot speed",
+  aliases: ["p"],
+  desc: "Real ping",
   category: "General",
-  ownerOnly: false,
+  execute: async (a, b, c) => {
+    let sock, m, from, reply;
+    if (a && a.sock) ({ sock, m, from, reply } = a);
+    else { sock = a; m = b; const ctx = c || {}; from = ctx.from || m?.key?.remoteJid; reply = ctx.reply; }
+    if (!reply) reply = async (t) => sock.sendMessage(from, { text: t }, { quoted: m });
 
-  execute: async ({ m, from, sender, number, isOwner, config, reply }) => {
     const start = Date.now();
-    const sent = await reply("🏓 Pinging...");
-    const speed = Date.now() - start;
-    const msgSpeed = Date.now() - (m.messageTimestamp * 1000);
+    const sent = await sock.sendMessage(from, { text: "𖥂 Pinging..." }, { quoted: m });
+    const latency = Date.now() - start;
 
-    const txt = `┏━━━━━━━━━━━━━━━━━❍
-┃ 🏓 *PONG!*
-┃
-┗━━━━━━━━━━━━━━━━━❍
-┃✧ *FACELESS X MD*
-┃ ╼⟡  🧸 Speed: ${speed}ms
-┗━━━━━━━━━━━━━━━━━❍
-┃ ╼⟡ Message Speed: ${msgSpeed}ms
-┃ ├╼⟡ Session Owner: ${number}
-┃ ├╼⟡ You: @${sender.replace(/[^0-9]/g, "")}
-┃ ├╼⟡ Owner: ${isOwner ? "YES ✅" : "NO ❌"}
-┃ ├╼⟡ Mode: ${config.mode.toUpperCase()}
-┃ ├╼⟡ Prefix: ${config.prefix}
-┃ ├╼⟡ Status: ONLINE ✅
-┗━━━━━━━━━━━━━━━━━❍`;
-
-    // Edit not supported in Baileys easily, send new message with mentions
-    // Delete the pinging message and send real one
-    try {
-      const { sock } = arguments[0] || {};
-      if (sock && sent?.key) {
-        await sock.sendMessage(from, { delete: sent.key });
-      }
-    } catch {}
-    return reply(txt);
+    await sock.sendMessage(from, { text: `𖥂 Pong - *${latency}ms*` }, { quoted: m });
+    try { await sock.sendMessage(from, { delete: sent.key }); } catch {}
   }
 };
