@@ -1,7 +1,7 @@
 "use strict";
 
 // ╔══════════════════════════════════════╗
-// ║       BOT PRIME MD - DIAMOND MENU    ║
+// ║       FACELESS MD - DIAMOND MENU    ║
 // ║              𖥂  V2  𖥂               ║
 // ╚══════════════════════════════════════╝
 
@@ -12,7 +12,7 @@ const MENU_IMAGE = BOT_PFP;
 module.exports = {
   name: "menu",
   aliases: ["help", "list", "cmd", "commands", "m"],
-  desc: "Show BOT PRIME MD command menu",
+  desc: "Show FACELESS command menu",
   category: "Main",
   ownerOnly: false,
 
@@ -38,11 +38,11 @@ module.exports = {
     const header =
 `◈━━━◈━━━◈━━━◈━━━◈
 
-      𖥂 𝐁𝐎𝐓 𝐏𝐑𝐈𝐌𝐄 𖥂
+      𖥂 𝐁𝐎𝐓 FACELESS  𖥂
 
 ╭═══〔 ◈ 〕═══╮
-┃  𝐁𝐎𝐓 𝐏𝐑𝐈𝐌𝐄 𝐌𝐃
-┃  𝐏𝐎𝐖𝐄𝐑𝐄𝐃 𝐁𝐘 𝐏𝐀𝐑𝐀𝐌𝐄𝐓𝐄𝐑
+┃  𝐁𝐎𝐓 FACELESS 𝐌𝐃
+┃  𝐏𝐎𝐖𝐄𝐑𝐄𝐃 𝐁𝐘 FACELESS 
 ┃  𝐖𝐇𝐀𝐓𝐒𝐀𝐏𝐏 𝐁𝐎𝐓
 ╰═════════════╯
 
@@ -52,7 +52,7 @@ module.exports = {
 `
 ✧━━━━━━━━━━━━━━━━✧
 
-◈ 𖥂 𝐏𝐀𝐑𝐀𝐌𝐄𝐓𝐄𝐑 𖥂 ◈
+◈ 𖥂 FACELESS 𖥂 ◈
 ◈━━━◈━━━◈━━━◈━━━◈`;
 
     async function sendMenu(content) {
@@ -200,8 +200,8 @@ module.exports = {
     const main = [
       "𖥂 BOT INFORMATION 𖥂",
       "╭────〔 𖥂 〕────╮",
-      "┃ ◈ Name: BOT PRIME MD",
-      "┃ ◈ Developer: PARAMETER",
+      "┃ ◈ Name: BOT FACELESS MD",
+      "┃ ◈ Developer: FACELESS",
       "┃ ◈ Platform: WhatsApp",
       `┃ ◈ Prefix: ${p}`,
       "╰━━━━━━━━━━━━━━━━━━╯",
@@ -258,6 +258,6 @@ module.exports = {
       block("OWNER AND ADVANCED", [".broadcast", ".boomspam", ".gcanticall", ".global", ".hijacked", ".nameedit", ".kickinactive", ".addsudo", ".desudo", ".listsudo", ".sudo"])
     ];
 
-    return sendMenu(main.join("\n") + sections.join("") + "\n\n◈ 𖥂 𝐏𝐎𝐖𝐄𝐑𝐄𝐃 𝐁𝐘 𝐏𝐀𝐑𝐀𝐌𝐄𝐓𝐄𝐑 𖥂");
+    return sendMenu(main.join("\n") + sections.join("") + "\n\n◈ 𖥂 𝐏𝐎𝐖𝐄𝐑𝐄𝐃 𝐁𝐘 FACELESS 𖥂");
   }
 };
