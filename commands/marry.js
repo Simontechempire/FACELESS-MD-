@@ -4,14 +4,19 @@
 // ║         FACELESS MD - MARRY         ║
 // ║  REAL BUTTON ACCEPT / REJECT        ║
 // ║  ONLY PROPOSED PERSON CAN CLICK     ║
+// ║  + SHARED WITH DIVORCE.JS           ║
 // ╚══════════════════════════════════════╝
 
 const BOT_PFP = "https://i.postimg.cc/DzMnB7gc/file-000000006b4c821099c0cb9b93ea1c17.png";
 const MARRY_PFP = "https://i.postimg.cc/DzMnB7gc/file-000000006b4c821099c0cb9b93ea1c17.png";
 const MENU_IMAGE = MARRY_PFP;
 
-const proposals = {}; // { groupJid: { from, to, at } }
-const married = {}; // { groupJid: { "from|to": true } }
+// FIXED - SHARED WITH DIVORCE.JS
+global.marriedCouples = global.marriedCouples || {};
+global.divorceRequests = global.divorceRequests || {};
+global.marryProposals = global.marryProposals || {};
+const proposals = global.marryProposals; // { groupJid: { from, to, at } }
+const married = global.marriedCouples; // { groupJid: { "from|to": true } }
 
 const marryLines = [
   "Will you marry me? I want to spend forever with you.",
@@ -51,12 +56,10 @@ module.exports = {
     const senderName = `@${String(senderJid).split('@')[0]}`;
 
     // ---------- BUTTON CLICK HANDLER ----------
-    // Baileys button click comes as buttonsResponseMessage
     const btnId = m?.message?.buttonsResponseMessage?.selectedButtonId
       || m?.message?.listResponseMessage?.singleSelectReply?.selectedRowId
       || m?.message?.templateButtonReplyMessage?.selectedId
       || "";
-    // Also support text .yes / .no fallback
     const rawText = (m?.message?.conversation || m?.message?.extendedTextMessage?.text || "").toLowerCase().trim();
     const cmd = rawText.split(" ")[0].replace(".", "");
 
