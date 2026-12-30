@@ -1,6 +1,6 @@
 "use strict";
 // Commands/general/owner.js - .owner - ONLY owner contact, no sub
-// FACELESS TECH - 2348071569915 | 2348122029123
+// FACELESS TECH - 2348071569915 | 2349101318408
 
 module.exports = {
   name: "Faceless",
@@ -29,7 +29,7 @@ module.exports = {
       `💬 wa.me/2348071569915\n\n` +
       `👑 *OWNER 2 - FACELESS*\n` +
       `📞 +234 812 202 9123\n` +
-      `💬 wa.me/2348122029123\n\n` +
+      `💬 wa.me/2349101318408\n\n` +
       `🛠️ *CONTACT FOR SUPPORT*\n` +
       `• Bot not working?\n` +
       `• Pairing issue?\n` +
