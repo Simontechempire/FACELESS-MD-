@@ -3,6 +3,7 @@
 // ╔══════════════════════════════════════╗
 // ║        FACELESS MD - INSULT         ║
 // ║           1000 ROASTS               ║
+// ║       .insult @user - TAG ROAST     ║
 // ╚══════════════════════════════════════╝
 
 const BOT_PFP = "https://i.postimg.cc/DzMnB7gc/file-000000006b4c821099c0cb9b93ea1c17.png";
@@ -40,7 +41,6 @@ const baseInsults = [
   "You are the reason for the group silence.",
   "Your jokes are like your network - no service.",
   "You are a full-time sleeper, part-time human.",
-  // --- MORE ---
   "You are the human version of low volume.",
   "Your sense of humour is on 2G network.",
   "You are the loading error of this group.",
@@ -107,8 +107,8 @@ while (insults.length < 1000) {
 
 module.exports = {
   name: "insult",
-  aliases: ["insult", "roast", "roastme"],
-  desc: "1000 Roasts - Random Insult / Roast",
+  aliases: ["insult"],
+  desc: "1000 Roasts - .insult @user to roast someone",
   category: "Fun",
   ownerOnly: false,
 
@@ -125,12 +125,35 @@ module.exports = {
     }
     if (!reply) reply = async (t) => sock.sendMessage(from, { text: t }, { quoted: m });
 
+    // --- Get target: mention, reply, or self ---
+    let targetJid = null;
+    let targetName = "You";
+
+    const mentioned = m?.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
+    if (mentioned.length > 0) {
+      targetJid = mentioned[0];
+      targetName = `@${targetJid.split('@')[0]}`;
+    }
+    else if (m?.message?.extendedTextMessage?.contextInfo?.participant) {
+      targetJid = m.message.extendedTextMessage.contextInfo.participant;
+      targetName = `@${targetJid.split('@')[0]}`;
+    }
+    else {
+      targetJid = m?.key?.participant || m?.key?.remoteJid;
+      targetName = "You";
+    }
+
     const pick = insults[Math.floor(Math.random() * insults.length)];
     const num = insults.indexOf(pick) + 1;
 
+    const caption = targetName === "You"
+      ? `╭─〔 INSULT / ROAST 〕─⬢\n┊ Roast #${num} / 1000\n┊\n┊ ${pick}\n┊\n┊ Type .insult @user to roast someone\n╰────────────────────⬢`
+      : `╭─〔 INSULT / ROAST 〕─⬢\n┊ Roast #${num} / 1000\n┊ Target: ${targetName}\n┊\n┊ ${targetName} ${pick}\n┊\n┊ Type .insult @user to roast someone\n╰────────────────────⬢`;
+
     return sock.sendMessage(from, {
       image: { url: INSULT_PFP },
-      caption: `╭─〔 INSULT / ROAST 〕─⬢\n┊ Roast #${num} / 1000\n┊\n┊ ${pick}\n┊\n┊ Type .insult again for another\n╰────────────────────⬢`
+      caption,
+      mentions: targetJid ? [targetJid] : []
     }, { quoted: m });
   }
 };
