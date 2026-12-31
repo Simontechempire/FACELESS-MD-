@@ -5,9 +5,9 @@
 // NOT tagall - tagall shows 200 tags, this shows ONLY 1 tag
 
 module.exports = {
-  name: "hidetag",
+  name: "invisible tag",
   command: "hidetag",
-  aliases: ["hidetag","htag","hide"],
+  aliases: ["🧑‍💻","🥹","invtag"],
   desc: "Hidetag - Only One Tag - Personal",
   category: "Group",
   execute: async (sock, m, args, extra) => {
