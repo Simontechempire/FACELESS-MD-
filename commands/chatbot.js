@@ -1,29 +1,22 @@
 "use strict";
-// ============================================================
-// FACELESS X MD - CHATBOT V4 FINAL
-// ONLY FILE NEEDED: Commands/chatbot.js
-// FIXES:
-// 1. NO more "what up / lol" - stays on topic (project / gist / subject)
-// 2. Real FEMALE voice note only - Joanna / Amy / Emma / Aria, no male voices
-// 3. DM = reply all | GC = TAG ONLY
-// 4. Rules & Regulations enforced
-// 5. Controls per chat: .chatbot on / off / voice / topic / status
+// FACELESS X MD - CHATBOT V5
+// - Correct Nigerian English, NO Pidgin
+// - No repeated words / sentences
+// - Very short: Max 10 lines, Max 60 words
+// - DM = reply all | GC = TAG ONLY
+// - Female voice note only
 // GROQ_API_KEY from Render Env only
-// ============================================================
 
 const axios = require("axios");
 const fs = require("fs");
 const path = require("path");
 
-// ---------------- 1. CONFIG ----------------
 function getKey() { return process.env.GROQ_API_KEY || ""; }
 function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
 
 const FILE = path.join("./database", "chatbot.json");
 const MEMORY_FILE = path.join("./database", "chatbot-memory.json");
 const MODELS = [process.env.GROQ_MODEL || "openai/gpt-oss-20b", "openai/gpt-oss-20b", "qwen/qwen3-32b"];
-
-// FEMALE VOICES ONLY - no Brian / Matthew
 const FEMALE_VOICES = ["Joanna", "Amy", "Emma", "Aria", "Kendra", "Salli"];
 
 function loadJson(f, def) { try { if (fs.existsSync(f)) return JSON.parse(fs.readFileSync(f, "utf8")); } catch {} return def; }
@@ -31,8 +24,6 @@ function saveJson(f, d) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs
 function load() { return loadJson(FILE, {}); }
 function save(d) { saveJson(FILE, d); }
 
-// ---------------- 2. CONTROL - Per Chat ----------------
-// DM and GC BOTH OFF by default. Only .chatbot on turns ON for that chat.
 function getCfg(chat, db) {
   if (typeof db[chat] === "object") return { on: false, voice: false, topic: "", ...db[chat] };
   if (typeof db[chat] === "boolean") return { on: db[chat], voice: false, topic: "" };
@@ -40,19 +31,13 @@ function getCfg(chat, db) {
 }
 function setCfg(chat, db, patch) { const cur = getCfg(chat, db); db[chat] = { ...cur, ...patch }; save(db); }
 
-// ---------------- 3. TOPIC MEMORY - Stay On Topic ----------------
-// Memory shape: { topic, history: [{role, text}] }
 function getMemory(chat) { return loadJson(MEMORY_FILE, {})[chat] || { topic: "", history: [] }; }
 function saveMemory(chat, mem) { const all = loadJson(MEMORY_FILE, {}); all[chat] = mem; saveJson(MEMORY_FILE, all); }
 
 function detectTopic(text, currentTopic) {
   const lower = text.toLowerCase();
-  // "explain what is photosynthesis" / "my project on..." / "gist about..."
   const m = lower.match(/(?:explain what is|what is|explain|project on|project about|gist about|gist on|talk about|discuss|subject|topic)\s*:?\s*(.+)/);
-  if (m && m[1] && m[1].length > 2 && m[1].length < 100) {
-    return m[1].replace(/please|pls|abeg/gi, "").trim().slice(0, 80);
-  }
-  // If user says "continue / more / and then" - keep old topic
+  if (m && m[1] && m[1].length > 2 && m[1].length < 100) return m[1].replace(/please|pls/gi, "").trim().slice(0, 80);
   if (/^(continue|more|and then|go on|next|explain more|tell me more)/i.test(lower)) return currentTopic;
   return currentTopic;
 }
@@ -63,46 +48,61 @@ function addMemory(chat, role, text) {
   saveMemory(chat, mem);
 }
 
-// ---------------- 4. AI REPLY - Stay On Topic, No "what up / lol" ----------------
+// ===== FIX REPEAT + FIX LENGTH =====
+function cleanReply(text) {
+  let t = String(text || "").trim();
+  // Remove repeated words: "very very", "good good"
+  t = t.replace(/\b(\w+)(\s+\1\b)+/gi, "$1");
+  // Remove repeated sentences
+  const sentences = t.split(/(?<=[.!?])\s+/);
+  const seen = new Set();
+  const unique = sentences.filter(s => {
+    const key = s.toLowerCase().trim();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  t = unique.join(" ");
+  // Max 10 lines
+  let lines = t.split("\n").filter(l => l.trim() !== "").slice(0, 10);
+  t = lines.join("\n");
+  // Max 60 words - keep it very short
+  const words = t.split(/\s+/);
+  if (words.length > 60) t = words.slice(0, 60).join(" ") + ".";
+  return t.trim();
+}
+
 async function humanReply(userText, userName, chat) {
   const key = getKey();
   if (!key) throw new Error("NO_GROQ_KEY");
-
   const mem = getMemory(chat);
   const topic = detectTopic(userText, mem.topic);
   if (topic !== mem.topic) { mem.topic = topic; saveMemory(chat, mem); }
+  const memPrompt = mem.history.length ? `\nPAST CHAT:\n${mem.history.map(h => `${h.role}: ${h.text}`).join("\n")}` : "";
 
-  const memPrompt = mem.history.length
-    ? `\nPAST CHAT (stay on this):\n${mem.history.map(h => `${h.role}: ${h.text}`).join("\n")}`
-    : "";
+  const system = `You are FACELESS X MD chatbot, a friendly Nigerian assistant on WhatsApp.
 
-  const system =
-`You are FACELESS X MD chatbot, a real human friend on WhatsApp. You talk like a smart Nigerian youth, NOT a robot.
-
-CURRENT TOPIC: "${topic || "none yet - ask user what topic/project they want"}"
+CURRENT TOPIC: "${topic || "none yet"}"
 ${memPrompt}
 
-STAY ON TOPIC RULES - MUST FOLLOW:
-1. If CURRENT TOPIC is set, EVERY reply must be about THAT topic. Do NOT jump to another topic.
-2. If user says "explain more / continue / more", continue SAME topic, do not start new gist.
-3. If user changes topic clearly ("new topic: ..."), then switch and remember new topic.
-4. If topic is project / gist / subject, give real explanation: what it is, why it matters, examples, steps. No fake gist.
-5. NEVER reply with only "what up", "what's up", "lol", "lmao", "sup", "hey lol", "haha". Those are BANNED as full replies.
-6. If user says "hi/hello", greet ONCE short ("hey, you good?") then ask about their topic/project. Never repeat greeting every message.
-7. Short: 1-3 lines most times. Only long if user says "explain well / in detail".
-8. Plain English + light Pidgin like user. No "As an AI", "Great question", "Certainly", "How can I assist".
-9. 0-1 emoji max. Most replies NO emoji.
-10. Vary replies, don't repeat same phrase.
+STYLE - MUST FOLLOW:
+1. Speak correct Nigerian English. NOT Pidgin. Do NOT use: dey, go, wan, abeg, fit, na, e, o, sha, lol as language.
+2. Example correct: "We are still on photosynthesis. What part do you want me to explain?" NOT "We still dey on photosynthesis".
+3. Very short: Maximum 10 lines, maximum 60 words. Never write long paragraphs.
+4. Use simple, clear English. 0-1 emoji max. Most replies no emoji.
+5. Stay on CURRENT TOPIC. If user says continue/more, continue same topic.
+6. If user says hi, greet once, then ask for their topic. Do not repeat greeting.
+7. Never repeat same word twice in a row. Never repeat same sentence twice.
+8. Never say "As an AI", "Great question", "Certainly".
+9. Never reply with only "what is up", "lol", "sup", "hey".
 
-RULES & REGULATIONS - MUST FOLLOW:
-1. NO hacking, cracking, bypass, spam tools, boom/crash commands.
-2. NO illegal: no fraud, fake documents, drugs, weapons.
-3. NO hate, harassment, sexual / explicit content.
-4. NO leaking private info, passwords, OTP.
-5. If user asks illegal/harmful: reply short human: "nah can't help with that one, let's talk something else." No lecture, no long moral talk.
-6. If user asks "are you bot / human?": be honest: "I'm Faceless chatbot, I just talk like him." NEVER claim you are real human owner.
-7. Respect user. If user rude, say "lol calm down" ONCE then change topic - do not insult back.
-8. Educational purposes only. If unsure, say "hmm not sure tbh".
+RULES:
+1. No hacking, fraud, drugs, weapons, fake documents.
+2. No hate, harassment, sexual content.
+3. No private info, passwords, OTP.
+4. If user asks illegal: "I cannot help with that. Let us discuss something else."
+5. If user asks if you are human: "I am Faceless chatbot. I only sound human." Never claim you are the owner.
+6. If unsure: "I am not sure about that."
 
 User: ${userName || "friend"}.`;
 
@@ -110,22 +110,14 @@ User: ${userName || "friend"}.`;
   for (const model of [...new Set(MODELS)]) {
     try {
       const r = await axios.post("https://api.groq.com/openai/v1/chat/completions",
-        {
-          model,
-          messages: [{ role: "system", content: system }, { role: "user", content: userText }],
-          temperature: 0.7, max_tokens: 350, top_p: 0.95, frequency_penalty: 0.5,
-        },
+        { model, messages: [{ role: "system", content: system }, { role: "user", content: userText }], temperature: 0.6, max_tokens: 200, top_p: 0.9, frequency_penalty: 0.8, presence_penalty: 0.6 },
         { headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, timeout: 20000 });
       let out = r.data?.choices?.[0]?.message?.content?.trim() || "";
       if (!out) continue;
-      // SAFETY: If AI still returns only "what up / lol", fix it
+      out = cleanReply(out);
       const bad = /^(what'?s? up|what up|lol|lmao|sup|hey+|haha+)[\s!?.]*$/i;
-      if (bad.test(out)) {
-        out = topic
-          ? `We still dey on ${topic} — wetin you wan know about am again? Explain more or ask specific question.`
-          : `Hey, you good? Wetin be the topic / project you wan make we discuss?`;
-      }
-      return out;
+      if (bad.test(out)) out = topic ? `We are still on ${topic}. What part do you want me to explain?` : `Hello, how are you? What topic do you want us to discuss?`;
+      return cleanReply(out);
     } catch (e) {
       last = e;
       const st = e.response?.status;
@@ -137,74 +129,48 @@ User: ${userName || "friend"}.`;
   throw last || new Error("GROQ_ALL_FAILED");
 }
 
-// ---------------- 5. FEMALE VOICE NOTE - REAL, NO MALE ----------------
 async function sendFemaleVoice(sock, from, m, text) {
-  // Clean for TTS: no markdown, no links, max 500 chars
   const clean = String(text).replace(/[*_~`#]/g, "").replace(/https?:\/\/\S+/g, "").trim().slice(0, 500);
   if (!clean) return false;
-  // Pick ONE female voice per message - stable, not random male
   const voice = FEMALE_VOICES[Math.floor(Math.random() * FEMALE_VOICES.length)];
   try {
-    // StreamElements TTS - female voices
-    const r = await axios.get(
-      `https://api.streamelements.com/kappa/v2/speech?voice=${voice}&text=${encodeURIComponent(clean)}`,
-      { responseType: "arraybuffer", timeout: 20000 }
-    );
+    const r = await axios.get(`https://api.streamelements.com/kappa/v2/speech?voice=${voice}&text=${encodeURIComponent(clean)}`, { responseType: "arraybuffer", timeout: 20000 });
     const buf = Buffer.from(r.data);
     if (buf.length < 500) throw new Error("TTS empty");
-    // ptt:true = VOICE NOTE, not normal audio
     await sock.sendMessage(from, { audio: buf, mimetype: "audio/mpeg", ptt: true }, { quoted: m });
     return true;
   } catch (e) {
-    console.log("[VN FAIL - Female TTS]", e.message);
-    // Fallback: Google TTS - also female for en
+    console.log("[VN FAIL]", e.message);
     try {
       const chunk = clean.slice(0, 180);
-      const r2 = await axios.get(
-        `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&q=${encodeURIComponent(chunk)}`,
-        { responseType: "arraybuffer", timeout: 20000, headers: { "User-Agent": "Mozilla/5.0" } }
-      );
+      const r2 = await axios.get(`https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&q=${encodeURIComponent(chunk)}`, { responseType: "arraybuffer", timeout: 20000, headers: { "User-Agent": "Mozilla/5.0" } });
       const buf2 = Buffer.from(r2.data);
       if (buf2.length < 500) return false;
       await sock.sendMessage(from, { audio: buf2, mimetype: "audio/mpeg", ptt: true }, { quoted: m });
       return true;
-    } catch (e2) { console.log("[VN FAIL - Google]", e2.message); return false; }
+    } catch (e2) { console.log("[VN FAIL Google]", e2.message); return false; }
   }
 }
 
-// ---------------- 6. AUTO-REPLY - DM + GC TAG ONLY ----------------
 async function onMessage(ctx) {
   try {
     const { sock, m, from, sender, text, isOwner } = ctx || {};
     if (!sock || !m) return false;
     if (m.key?.fromMe) return false;
-
     const isGroup = from?.endsWith("@g.us");
-    const isDM = !isGroup;
     const db = load();
     const cfg = getCfg(from, db);
-
-    // Ignore commands
     const prefix = globalThis.botPrefix || ".";
     if (text && text.trim().startsWith(prefix)) return false;
-    if (!text) return false;
-    if (!getKey()) return false;
-
-    // CONTROL: Must be ON, else NO reply
-    if (!cfg.on) return false;
-
-    // GC: TAG ONLY - no tag, no reply. This stops spam.
+    if (!text || !getKey() || !cfg.on) return false;
     if (isGroup) {
       const ctxInfo = m.message?.extendedTextMessage?.contextInfo || m.message?.imageMessage?.contextInfo || {};
       const mentioned = ctxInfo.mentionedJid || [];
       const botIds = [digits(sock.user?.id), digits(sock.user?.lid)].filter(Boolean);
       const tagged = mentioned.some(j => botIds.includes(digits(j)));
-      // Reply to bot's message also counts as tag
       const replyToBot = ctxInfo.participant && botIds.includes(digits(ctxInfo.participant));
       if (!tagged && !replyToBot) return false;
     }
-    // DM: reply to every message (if ON) - no tag needed
-
     let userName = m.pushName || "friend";
     try {
       if (isGroup) {
@@ -213,17 +179,12 @@ async function onMessage(ctx) {
         if (p?.notify) userName = p.notify;
       }
     } catch {}
-
     addMemory(from, "user", text);
     try { await sock.sendPresenceUpdate("composing", from); } catch {}
     await new Promise(r => setTimeout(r, 600 + Math.random() * 800));
-
     const replyText = await humanReply(text, userName, from);
     addMemory(from, "bot", replyText);
-
     try { await sock.sendPresenceUpdate("paused", from); } catch {}
-
-    // Voice note? Only if user asked OR voice ON + user said "voice note"
     const wantsVN = cfg.voice && /voice note|voice-note|send vn|do vn|vn please/i.test(text);
     if (wantsVN) {
       const ok = await sendFemaleVoice(sock, from, m, replyText);
@@ -234,28 +195,24 @@ async function onMessage(ctx) {
   } catch (e) { console.log("[CHATBOT ERROR]", e.message); return false; }
 }
 
-// ---------------- 7. COMMANDS - Controls ----------------
 module.exports = {
   name: "chatbot",
   aliases: ["chat", "cb", "autochat"],
-  desc: "Chatbot V4 - DM + GC Tag Only, Topic Memory, Female VN, Rules",
+  desc: "Chatbot V5 - Nigerian English, Short, No Repeat",
   category: "AI",
   ownerOnly: false,
   load, save, humanReply, onMessage,
-
   execute: async (a, b, c) => {
     let sock, m, args, from, sender, reply, isOwner;
     if (a && a.sock) ({ sock, m, args = [], from, sender, reply, isOwner } = a);
     else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; reply = ctx.reply || m?.reply; isOwner = ctx.isOwner; }
     if (!reply) reply = async (t) => await sock.sendMessage(from, { text: t }, { quoted: m });
-
     const sub = (args[0] || "status").toLowerCase();
     const rest = args.slice(1).join(" ").trim();
     const db = load();
     const cfg = getCfg(from, db);
     const isGroup = from?.endsWith("@g.us");
 
-    // ----- ON / OFF -----
     if (["on", "off"].includes(sub)) {
       if (isGroup) {
         let isAdmin = false;
@@ -264,79 +221,45 @@ module.exports = {
           const p = meta.participants.find(x => digits(x.id) === digits(sender) || digits(x.lid) === digits(sender));
           if (p && (p.admin === "admin" || p.admin === "superadmin")) isAdmin = true;
         } catch {}
-        if (!isAdmin && !isOwner) return reply("Only group admins fit turn chatbot on/off for this group.");
+        if (!isAdmin && !isOwner) return reply("Only group admins can turn the chatbot on or off for this group.");
       }
       setCfg(from, db, { on: sub === "on" });
-      return reply(sub === "on"
-        ? "chatbot is ON ✅\n\nDM: I go reply every message.\nGC: I go reply ONLY when you TAG me.\n\n.chatbot voice on = female VN replies\n.chatbot topic <topic> = stay on topic"
-        : "chatbot is OFF for this chat. I no go reply again until you do .chatbot on");
+      return reply(sub === "on" ? "Chatbot is ON.\nDM: I will reply to every message.\nGC: I will reply only when you tag me." : "Chatbot is OFF for this chat. Turn it on with .chatbot on");
     }
-
-    // ----- VOICE -----
     if (sub === "voice") {
       const v = (args[1] || "on").toLowerCase();
       setCfg(from, db, { voice: v === "on" });
-      return reply(v === "on" ? "female voice note ON 🎙️\nSay: 'Do voice note explain what is...' - I go send female VN." : "voice note OFF.");
+      return reply(v === "on" ? "Female voice note is ON. Say: Do voice note, explain photosynthesis." : "Voice note is OFF.");
     }
-
-    // ----- TOPIC -----
     if (sub === "topic") {
-      if (!rest) return reply("Usage: .chatbot topic photosynthesis\nBot go stay on that topic.");
+      if (!rest) return reply("Usage: .chatbot topic photosynthesis");
       const mem = getMemory(from);
       mem.topic = rest; mem.history = [];
       saveMemory(from, mem);
-      return reply(`📌 Topic set: *${rest}*\nBot go stay on this topic now. No jumping.`);
+      return reply(`Topic set: ${rest}\nI will stay on this topic.`);
     }
-
-    // ----- FORGET / CLEAR -----
     if (sub === "forget" || sub === "clear") {
       const all = loadJson(MEMORY_FILE, {});
       delete all[from]; saveJson(MEMORY_FILE, all);
-      return reply("🧹 Forgotten. Fresh start. Tell me new topic.");
+      return reply("Memory cleared. Tell me a new topic.");
     }
-
-    // ----- VN - Force female voice note -----
     if (sub === "vn") {
-      if (!getKey()) return reply("No GROQ key - check Render Env GROQ_API_KEY");
-      const q = rest || "hey";
+      if (!getKey()) return reply("No GROQ key. Check Render Env GROQ_API_KEY");
+      const q = rest || "Hello";
       const out = await humanReply(q, m.pushName || "friend", from);
       const ok = await sendFemaleVoice(sock, from, m, out);
-      return ok ? reply(`🎙️ Female VN sent: "${out}"`) : reply(out);
+      return ok ? reply(`Voice note sent: ${out}`) : reply(out);
     }
-
-    // ----- STATUS -----
     if (sub === "status" || sub === "help") {
       const mem = getMemory(from);
-      return reply(
-        `🤖 *CHATBOT V4 - Controls*\n\n` +
-        `Status: ${cfg.on ? "ON ✅" : "OFF ❌"}\n` +
-        `Voice: ${cfg.voice ? "ON 🎙️ Female" : "OFF"}\n` +
-        `Topic: ${mem.topic || "None - set with .chatbot topic <topic>"}\n` +
-        `Groq: ${getKey() ? "✅ Render Env" : "❌ Missing"}\n\n` +
-        `*Rules:*\n` +
-        `• DM: Reply every message (if ON)\n` +
-        `• GC: Reply ONLY when you TAG me\n` +
-        `• No illegal / hate / sexual / hacking\n` +
-        `• Bot go stay on your topic, no "what up / lol"\n\n` +
-        `*Commands:*\n` +
-        `.chatbot on / off\n` +
-        `.chatbot voice on / off\n` +
-        `.chatbot topic <topic>\n` +
-        `.chatbot vn <text> - force female VN\n` +
-        `.chatbot forget - clear memory\n` +
-        `.chatbot status\n\n` +
-        `*Voice Example:*\n` +
-        `Do voice note explain what is photosynthesis`
-      );
+      return reply(`Chatbot Controls\nStatus: ${cfg.on ? "ON" : "OFF"}\nVoice: ${cfg.voice ? "ON Female" : "OFF"}\nTopic: ${mem.topic || "None"}\nGroq: ${getKey() ? "Connected" : "Missing"}\n\nCommands:\n.chatbot on / off\n.chatbot voice on / off\n.chatbot topic <topic>\n.chatbot vn <text>\n.chatbot forget\n\nRules: No illegal, hate or sexual content.\nGC: Reply only when tagged.`);
     }
-
-    // ----- .chatbot <question> - Direct chat -----
     const text = args.join(" ").trim();
-    if (!text) return reply("Chat with me: .chatbot hey, explain photosynthesis?");
-    if (!getKey()) return reply("No GROQ key in Render Env - add GROQ_API_KEY and restart");
+    if (!text) return reply("Chat with me: .chatbot explain photosynthesis?");
+    if (!getKey()) return reply("No GROQ key in Render Env. Add GROQ_API_KEY and restart.");
     try {
       const out = await humanReply(text, m.pushName || "friend", from);
       return reply(out);
-    } catch { return reply("hmm glitch, try again."); }
+    } catch { return reply("There was a glitch. Please try again."); }
   }
 };
