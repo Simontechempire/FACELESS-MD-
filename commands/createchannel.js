@@ -1,87 +1,206 @@
-// Commands/createchannel.js - .createchannel <name> | <description> - Create WhatsApp Channel
-function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
 
-function getAllSenderIds(m, sender) {
-  const ids = new Set();
-  const add = (v) => { const d = digits(v); if (d) ids.add(d); };
-  add(sender); add(m?.sender); add(m?.key?.participant); add(m?.key?.participantAlt); add(m?.key?.remoteJidAlt);
-  return ids;
+ // Commands/createchannel.js
+ // .createchannel Channel Name | Channel Description
+
+function digits(v) {
+    return String(v || "").split(":")[0].replace(/\D/g, "");
 }
-function isPairedOwner(sock, ids) {
-  if (!sock?.user) return false;
-  return ids.has(digits(sock.user.id)) || (digits(sock.user.lid) && ids.has(digits(sock.user.lid)));
+
+function getSenderIds(m, sender) {
+    const ids = new Set();
+
+    [
+        sender,
+        m?.sender,
+        m?.key?.participant,
+        m?.key?.participantAlt,
+        m?.key?.remoteJidAlt
+    ].forEach(value => {
+        const number = digits(value);
+        if (number) ids.add(number);
+    });
+
+    return ids;
 }
-function isMainOwner(ids, config) {
-  const list = [...(config?.mainOwner || []), process.env.MAIN_OWNER || "", process.env.OWNER_NUMBER || ""].map(digits).filter(Boolean);
-  for (const id of ids) if (list.includes(id)) return true;
-  return false;
-}
-function isAnyOwner(sock, m, sender, config) {
-  if (m?.key?.fromMe || m?.fromMe) return true;
-  if (m?.isOwner) return true;
-  const ids = getAllSenderIds(m, sender);
-  return isPairedOwner(sock, ids) || isMainOwner(ids, config);
+
+function isOwner(sock, m, sender, config) {
+    if (m?.key?.fromMe || m?.fromMe || m?.isOwner) {
+        return true;
+    }
+
+    const ids = getSenderIds(m, sender);
+
+    const botIds = [
+        sock?.user?.id,
+        sock?.user?.lid
+    ].map(digits).filter(Boolean);
+
+    const owners = [
+        ...(config?.mainOwner || []),
+        process.env.MAIN_OWNER,
+        process.env.OWNER_NUMBER
+    ].map(digits).filter(Boolean);
+
+    return botIds.some(id => ids.has(id)) ||
+        owners.some(id => ids.has(id));
 }
 
 module.exports = {
-  name: "createchannel",
-  aliases: ["createch", "newchannel", "makechannel", "channelcreate"],
-  desc: "Create a new WhatsApp Channel",
-  category: "Channel",
-  ownerOnly: true,
+    name: "createchannel",
 
-  execute: async (a, b, c) => {
-    let sock, m, args, from, sender, isOwner, config, reply;
-    if (a && a.sock) { ({ sock, m, args = [], from, sender, isOwner, config, reply } = a); }
-    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; isOwner = ctx.isOwner || m?.isOwner; config = ctx.config; reply = ctx.reply || m?.reply; }
-    if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
-    if (!config) config = { mainOwner: [] };
+    aliases: [
+        "createch",
+        "newchannel",
+        "makechannel",
+        "channelcreate"
+    ],
 
-    if (!isAnyOwner(sock, m, sender, config)) {
-      return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *OWNER ONLY* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ Only bot owner can create channels.\n┃ ╼⟡ 👑 You are not owner\n┗━━━━━━━━━━━━━━━━━❍`);
+    desc: "Create a WhatsApp Channel",
+    category: "Channel",
+    ownerOnly: true,
+
+    execute: async (a, b, c) => {
+        let sock, m, args, from, sender, config, reply;
+
+        if (a?.sock) {
+            ({
+                sock,
+                m,
+                args = [],
+                from,
+                sender,
+                config,
+                reply
+            } = a);
+        } else {
+            sock = a;
+            m = b;
+
+            const ctx = c || {};
+
+            args = ctx.args || [];
+            from = ctx.from || m?.chat || m?.from;
+            sender = ctx.sender || m?.sender;
+            config = ctx.config;
+            reply = ctx.reply || m?.reply;
+        }
+
+        if (!sock) return;
+
+        if (!reply) {
+            reply = async text =>
+                sock.sendMessage(
+                    from,
+                    { text: String(text) },
+                    { quoted: m }
+                );
+        }
+
+        if (!isOwner(sock, m, sender, config)) {
+            return reply("❌ OWNER ONLY\nOnly the bot owner can create channels.");
+        }
+
+        // Parse channel name and description.
+        const fullText = Array.isArray(args)
+            ? args.join(" ").trim()
+            : String(args || "").trim();
+
+        const separator = fullText.indexOf("|");
+
+        const channelName = (
+            separator === -1
+                ? fullText
+                : fullText.slice(0, separator)
+        ).trim();
+
+        const description = (
+            separator === -1
+                ? "Welcome to my WhatsApp Channel."
+                : fullText.slice(separator + 1)
+        ).trim();
+
+        if (!channelName) {
+            return reply(
+                "❌ CHANNEL NAME REQUIRED\n\n" +
+                "Usage:\n" +
+                ".createchannel My Channel\n\n" +
+                "With description:\n" +
+                ".createchannel My Channel | Welcome everyone!"
+            );
+        }
+
+        if (typeof sock.newsletterCreate !== "function") {
+            return reply(
+                "❌ CHANNEL CREATION NOT SUPPORTED\n\n" +
+                "Your connected Baileys socket does not expose newsletterCreate(). " +
+                "Check your installed Baileys version."
+            );
+        }
+
+        await reply(
+            "⏳ CREATING WHATSAPP CHANNEL\n\n" +
+            `📢 Name: ${channelName}\n` +
+            `📝 Description: ${description}`
+        );
+
+        try {
+            // Create actual WhatsApp newsletter/channel.
+            const result = await sock.newsletterCreate(
+                channelName,
+                description
+            );
+
+            const channelId = result?.id || result?.jid;
+
+            if (!channelId) {
+                throw new Error(
+                    "WhatsApp returned no channel ID. Creation could not be verified."
+                );
+            }
+
+            let invite = result?.invite || result?.inviteCode || "";
+
+            // Retrieve invite code if not returned by creation.
+            if (!invite && typeof sock.newsletterGetInviteCode === "function") {
+                try {
+                    invite = await sock.newsletterGetInviteCode(channelId);
+                } catch (err) {
+                    console.error("[CHANNEL INVITE ERROR]", err.message);
+                }
+            }
+
+            if (invite && !String(invite).startsWith("http")) {
+                invite = `https://whatsapp.com/channel/${invite}`;
+            }
+
+            return reply(
+                "┏━━━━━━━━━━━━━━━━━━━━\n" +
+                "┃ ✅ CHANNEL CREATED\n" +
+                "┣━━━━━━━━━━━━━━━━━━━━\n" +
+                `┃ 📢 Name: ${channelName}\n` +
+                `┃ 📝 Description: ${description}\n` +
+                `┃ 🆔 ID: ${channelId}\n` +
+                "┣━━━━━━━━━━━━━━━━━━━━\n" +
+                (invite
+                    ? `┃ 🔗 Link: ${invite}\n`
+                    : "┃ ⚠️ Invite link unavailable\n") +
+                "┗━━━━━━━━━━━━━━━━━━━━"
+            );
+
+        } catch (error) {
+            console.error("[CREATE CHANNEL ERROR]", error);
+
+            return reply(
+                "┏━━━━━━━━━━━━━━━━━━━━\n" +
+                "┃ ❌ CHANNEL CREATION FAILED\n" +
+                "┣━━━━━━━━━━━━━━━━━━━━\n" +
+                `┃ Error: ${error?.message || "Unknown error"}\n` +
+                "┣━━━━━━━━━━━━━━━━━━━━\n" +
+                "┃ Check your Baileys version,\n" +
+                "┃ WhatsApp connection and account\n" +
+                "┃ channel creation permissions.\n" +
+                "┗━━━━━━━━━━━━━━━━━━━━"
+            );
+        }
     }
-
-    // Usage: .createchannel My Channel Name | This is the description
-    const fullText = args.join(" ").trim();
-    const [namePart, ...descParts] = fullText.split("|");
-    const channelName = (namePart || "").trim();
-    const description = descParts.join("|").trim() || "Welcome to my channel";
-
-    if (!channelName) {
-      return reply(
-        `┏━━━━━━━━━━━━━━━━━❍\n` +
-        `┃💨  🔥 *CREATE CHANNEL FAILED* 🔥\n` +
-        `┗━━━━━━━━━━━━━━━━━❍\n` +
-        `┃✧ *Usage*\n` +
-        `┃ ╼⟡ .createchannel My Channel Name\n` +
-        `┃ ╼⟡ .createchannel My Channel | My description here\n` +
-        `┗━━━━━━━━━━━━━━━━━❍`
-      );
-    }
-
-    if (typeof sock.newsletterCreate !== "function") {
-      return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *NOT SUPPORTED* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ Your Baileys version does not support channel creation.\n┃ ╼⟡ Update Baileys: npm install @whiskeysockets/baileys@latest\n┗━━━━━━━━━━━━━━━━━❍`);
-    }
-
-    await reply(`⏳ Creating channel *${channelName}*...`);
-
-    try {
-      const result = await sock.newsletterCreate(channelName, description);
-      const channelId = result?.id || result?.jid || "";
-      const invite = result?.invite || "";
-
-      return reply(
-        `┏━━━━━━━━━━━━━━━━━❍\n` +
-        `┃💨  🔥 *CHANNEL CREATED* 🔥\n` +
-        `┗━━━━━━━━━━━━━━━━━❍\n` +
-        `┃✧ *Name:* ${channelName}\n` +
-        `┃ ╼⟡ *Description:* ${description}\n` +
-        `┃ ╼⟡ *Channel ID:* ${channelId}\n` +
-        (invite ? `┃ ╼⟡ *Link:* ${invite}\n` : ``) +
-        `┗━━━━━━━━━━━━━━━━━❍`
-      );
-    } catch (e) {
-      return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *CREATE CHANNEL FAILED* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ ${e.message}\n┃ ╼⟡ WhatsApp may block channel creation for new / linked accounts.\n┃ ╼⟡ Try again from your main phone if it keeps failing.\n┗━━━━━━━━━━━━━━━━━❍`);
-    }
-  }
 };
