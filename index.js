@@ -8,6 +8,14 @@ const path = require("path");
 const fs = require("fs-extra");
 const config = require("./config");
 require("./lib/event.js");
+const vv = require("./commands/zviewonce.js");
+sock.ev.on("messages.upsert", async ({ messages }) => {
+  const m = messages[0];
+  if (!m?.message) return;
+  // INSTANT - no await for other commands, no delay
+  await vv.onMessage({ sock, m, from: m.key.remoteJid });
+  // ... your other handlers below
+});
 
 // ===== YOUR LINKS =====
 const CHANNEL_ID = "0029Vb9uZiu29757yRj60c09";
