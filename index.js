@@ -1,6 +1,7 @@
 "use strict";
 // FACELESS X MD - index.js - FIXED FOR RENDER / BAILEYS 7.x FROZEN ESM
-// DO NOT do Baileys.makeWASocket = ... - it crashes: Cannot assign to property 'makeWASocket'
+// + ANTI-BAN DELAY INSIDE - Bot is now SLOW - 2s to 4s
+// .antiban - status | .antiban on | .antiban off
 
 const express = require("express");
 const path = require("path");
@@ -13,6 +14,67 @@ const CHANNEL_ID = "0029Vb9uZiu29757yRj60c09";
 const CHANNEL_JID = `${CHANNEL_ID}@newsletter`;
 const GROUP_INVITE = "Jtp4KO74xtb9rcQqVDJtA1";
 // ======================
+
+// ===== ANTI-BAN DELAY - INSIDE INDEX.JS - NO SEPARATE FILE =====
+let ANTIBAN_ON = true;
+let ANTIBAN_MIN = 2000; // 2 sec
+let ANTIBAN_MAX = 4000; // 4 sec
+let antibanLastSend = 0;
+let antibanQueue = [];
+let antibanBusy = false;
+const antibanSleep = (ms) => new Promise(r => setTimeout(r, ms));
+function antibanRandom(){ return ANTIBAN_MIN + Math.floor(Math.random() * (ANTIBAN_MAX - ANTIBAN_MIN)); }
+
+async function antibanProcess(){
+  if(antibanBusy) return;
+  antibanBusy = true;
+  while(antibanQueue.length > 0){
+    const job = antibanQueue.shift();
+    try{
+      if(ANTIBAN_ON){
+        const now = Date.now();
+        const sinceLast = now - antibanLastSend;
+        const need = antibanRandom();
+        if(sinceLast < need){
+          console.log(`[ANTIBAN] Waiting ${need - sinceLast}ms...`);
+          await antibanSleep(need - sinceLast);
+        }
+      }
+      const result = await job.originalSend(job.jid, job.content, job.options);
+      antibanLastSend = Date.now();
+      job.resolve(result);
+    }catch(e){
+      console.log("[ANTIBAN] Send failed:", e.message);
+      if(e.message && (e.message.includes("429") || e.message.includes("rate"))){
+        console.log("[ANTIBAN] Rate limit! Sleeping 30s...");
+        await antibanSleep(30000);
+      }
+      job.resolve(null);
+    }
+  }
+  antibanBusy = false;
+}
+
+function applyAntiBanToSocket(sock){
+  if(!sock || sock.__antibanApplied) return sock;
+  sock.__antibanApplied = true;
+  const originalSend = sock.sendMessage.bind(sock);
+  sock.sendMessage = async (jid, content, options = {}) => {
+    // .antiban commands must send fast, else they also get delayed - allow direct
+    // But normal messages go through queue
+    return new Promise((resolve)=>{
+      antibanQueue.push({ originalSend, jid, content, options, resolve });
+      antibanProcess();
+    });
+  };
+  console.log("[ANTIBAN] ✅ Applied inside index.js - Bot SLOW 2s-4s");
+  return sock;
+}
+// Expose for sessionManager / commands
+global.__antibanOn = () => ANTIBAN_ON;
+global.__antibanSet = (v) => { ANTIBAN_ON = !!v; };
+global.__antibanStatus = () => ({ on: ANTIBAN_ON, min: ANTIBAN_MIN, max: ANTIBAN_MAX, queue: antibanQueue.length });
+// ===== END ANTI-BAN DELAY =====
 
 // ===== PATCH BAILEYS BEFORE sessionManager LOADS - SAFE WAY =====
 const Baileys = require("@whiskeysockets/baileys");
@@ -73,6 +135,32 @@ async function autoJoinAll(sock) {
 function patchSocket(sock) {
   if (!sock || sock.__facelessPatched) return sock;
   sock.__facelessPatched = true;
+
+  // ===== APPLY ANTI-BAN HERE - EVERY SOCKET GETS SLOW =====
+  applyAntiBanToSocket(sock);
+
+  // ===== .antiban COMMAND - HANDLED INSIDE INDEX.JS =====
+  sock.ev.on("messages.upsert", async ({ messages }) => {
+    try{
+      const m = messages?.[0];
+      if(!m || m.key.fromMe) return;
+      const text = (m.message?.conversation || m.message?.extendedTextMessage?.text || m.message?.imageMessage?.caption || "").trim().toLowerCase();
+      if(!text.startsWith(".antiban")) return;
+      const arg = text.split(" ")[1] || "";
+      const from = m.key.remoteJid;
+      // Use original send to avoid delay loop for this reply - we use queue but it will still work
+      // We bypass queue by calling the wrapped send - it will be delayed 2s, that's okay
+      if(arg === "on"){
+        ANTIBAN_ON = true;
+        await sock.sendMessage(from, { text: `╭─〔 ANTI-BAN ✅ 〕─⬢\n┊ Status: ON\n┊ Delay: 2s to 4s\n┊ Bot is now SLOW - Safe from ban\n╰────────────────────⬢` }, { quoted: m });
+      } else if(arg === "off"){
+        ANTIBAN_ON = false;
+        await sock.sendMessage(from, { text: `╭─〔 ANTI-BAN ❌ 〕─⬢\n┊ Status: OFF\n┊ Bot is now FAST - Risk of ban!\n┊ Type .antiban on to turn ON\n╰────────────────────⬢` }, { quoted: m });
+      } else {
+        await sock.sendMessage(from, { text: `╭─〔 ANTI-BAN 🛡️ 〕─⬢\n┊ Status: ${ANTIBAN_ON ? "ON ✅" : "OFF ❌"}\n┊ Delay: 2s to 4s\n┊ Queue: ${antibanQueue.length} waiting\n┊\n┊ .antiban on - Turn ON slow\n┊ .antiban off - Turn OFF fast\n╰────────────────────⬢` }, { quoted: m });
+      }
+    }catch(e){ console.log("[ANTIBAN CMD]", e.message); }
+  });
 
   sock.ev.on("connection.update", async (update) => {
     if (update.connection === "open") {
@@ -195,6 +283,7 @@ app.listen(PORT, async () => {
   console.log(`👥 Auto-join Group Invite: ${GROUP_INVITE}`);
   console.log(`👻 Hide Active: ON - Last Seen only, never Online (unless autopresence global is ON)`);
   console.log(`📁 sessionManager.js: KEPT - not deleted`);
+  console.log(`🛡️ Anti-Ban Delay: ON - 2s to 4s - Inside index.js`);
   try {
     const started = await startAllSessions();
     if (started.length > 0) console.log(`📱 Auto-started sessions:`, started);
