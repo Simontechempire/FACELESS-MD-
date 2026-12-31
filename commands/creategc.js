@@ -1,111 +1,233 @@
-// Commands/creategc.js - .creategc <name> <@tag / number> - Create group
-const fs = require("fs");
-const path = require("path");
 
-function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
+// Commands/creategc.js
+// .creategc <group name> @user / number
 
-function getAllSenderIds(m, sender) {
-  const ids = new Set();
-  const add = (v) => { const d = digits(v); if (d) ids.add(d); };
-  add(sender); add(m?.sender); add(m?.key?.participant); add(m?.key?.participantAlt); add(m?.key?.remoteJidAlt);
-  return ids;
+const {
+    jidNormalizedUser
+} = require("@whiskeysockets/baileys");
+
+function digits(value) {
+    return String(value || "")
+        .split(":")[0]
+        .replace(/\D/g, "");
 }
-function isPairedOwner(sock, ids) {
-  if (!sock?.user) return false;
-  return ids.has(digits(sock.user.id)) || (digits(sock.user.lid) && ids.has(digits(sock.user.lid)));
+
+function getSenderIds(m, sender) {
+    const ids = new Set();
+
+    [
+        sender,
+        m?.sender,
+        m?.key?.participant,
+        m?.key?.participantAlt,
+        m?.key?.remoteJidAlt
+    ].forEach(value => {
+        const number = digits(value);
+        if (number) ids.add(number);
+    });
+
+    return ids;
 }
-function isMainOwner(ids, config) {
-  const list = [...(config?.mainOwner || []), process.env.MAIN_OWNER || "", process.env.OWNER_NUMBER || ""].map(digits).filter(Boolean);
-  for (const id of ids) if (list.includes(id)) return true;
-  return false;
-}
-function isAnyOwner(sock, m, sender, config) {
-  if (m?.key?.fromMe || m?.fromMe) return true;
-  if (m?.isOwner) return true;
-  const ids = getAllSenderIds(m, sender);
-  return isPairedOwner(sock, ids) || isMainOwner(ids, config);
+
+function isOwner(sock, m, sender, config) {
+    if (m?.key?.fromMe || m?.fromMe || m?.isOwner) {
+        return true;
+    }
+
+    const ids = getSenderIds(m, sender);
+
+    const botIds = [
+        sock?.user?.id,
+        sock?.user?.lid
+    ].map(digits).filter(Boolean);
+
+    const owners = [
+        ...(config?.mainOwner || []),
+        process.env.MAIN_OWNER,
+        process.env.OWNER_NUMBER
+    ].map(digits).filter(Boolean);
+
+    return botIds.some(id => ids.has(id)) ||
+        owners.some(id => ids.has(id));
 }
 
 module.exports = {
-  name: "creategc",
-  aliases: ["creategroup", "newgc", "makegc", "creategroupchat"],
-  desc: "Create a new WhatsApp group",
-  category: "Group",
-  ownerOnly: true,
+    name: "creategc",
+    aliases: [
+        "creategroup",
+        "newgc",
+        "makegc",
+        "creategroupchat"
+    ],
+    desc: "Create a WhatsApp group",
+    category: "Group",
+    ownerOnly: true,
 
-  execute: async (a, b, c) => {
-    let sock, m, args, from, sender, isOwner, config, reply;
-    if (a && a.sock) { ({ sock, m, args = [], from, sender, isOwner, config, reply } = a); }
-    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; isOwner = ctx.isOwner || m?.isOwner; config = ctx.config; reply = ctx.reply || m?.reply; }
-    if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
-    if (!config) config = { mainOwner: [] };
+    execute: async (a, b, c) => {
+        let sock, m, args, from, sender, config, reply;
 
-    if (!isAnyOwner(sock, m, sender, config)) {
-      return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *OWNER ONLY* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ Only bot owner can create groups.\n┃ ╼⟡ 👑 You are not owner\n┗━━━━━━━━━━━━━━━━━❍`);
+        if (a?.sock) {
+            ({
+                sock,
+                m,
+                args = [],
+                from,
+                sender,
+                config,
+                reply
+            } = a);
+        } else {
+            sock = a;
+            m = b;
+
+            const ctx = c || {};
+
+            args = ctx.args || [];
+            from = ctx.from || m?.chat || m?.from;
+            sender = ctx.sender || m?.sender;
+            config = ctx.config;
+            reply = ctx.reply || m?.reply;
+        }
+
+        if (!sock) return;
+
+        if (!reply) {
+            reply = async text =>
+                sock.sendMessage(
+                    from,
+                    { text: String(text) },
+                    { quoted: m }
+                );
+        }
+
+        if (!isOwner(sock, m, sender, config)) {
+            return reply("❌ Owner only command.");
+        }
+
+        // Extract mentions from Baileys message context.
+        const contextInfo =
+            m?.message?.extendedTextMessage?.contextInfo ||
+            m?.message?.imageMessage?.contextInfo ||
+            m?.message?.videoMessage?.contextInfo ||
+            {};
+
+        const mentioned = contextInfo.mentionedJid || [];
+        const quotedSender = contextInfo.participant;
+
+        const participants = new Set();
+
+        // Add mentioned users.
+        for (const jid of mentioned) {
+            if (jid && typeof jid === "string") {
+                participants.add(jidNormalizedUser(jid));
+            }
+        }
+
+        // Extract group name and phone numbers.
+        const nameParts = [];
+
+        for (const raw of args) {
+            const arg = String(raw).trim();
+
+            if (!arg) continue;
+
+            const number = digits(arg.replace(/^@/, ""));
+
+            if (/^\+?\d{10,15}$/.test(arg.replace(/[\s()-]/g, ""))) {
+                participants.add(`${number}@s.whatsapp.net`);
+            } else if (arg.startsWith("@") && number.length >= 10) {
+                participants.add(`${number}@s.whatsapp.net`);
+            } else {
+                nameParts.push(arg);
+            }
+        }
+
+        // Add quoted participant if available.
+        if (quotedSender) {
+            participants.add(jidNormalizedUser(quotedSender));
+        }
+
+        // Never add the bot itself as a participant.
+        const botJid = jidNormalizedUser(sock.user?.id || "");
+
+        if (botJid) participants.delete(botJid);
+
+        const groupName = nameParts.join(" ").trim();
+        const memberList = [...participants].filter(jid =>
+            jid &&
+            (jid.endsWith("@s.whatsapp.net") || jid.endsWith("@lid"))
+        );
+
+        if (!groupName) {
+            return reply(
+                "❌ GROUP NAME REQUIRED\n\n" +
+                "Usage:\n" +
+                ".creategc My New Group @user\n" +
+                ".creategc My New Group 2348012345678\n" +
+                "Or reply to a user's message."
+            );
+        }
+
+        if (!memberList.length) {
+            return reply(
+                "❌ NO PARTICIPANTS FOUND\n\n" +
+                "Tag at least one WhatsApp user or provide a valid number."
+            );
+        }
+
+        await reply(
+            `⏳ Creating group...\n\n` +
+            `📌 Name: ${groupName}\n` +
+            `👥 Participants: ${memberList.length}`
+        );
+
+        try {
+            if (typeof sock.groupCreate !== "function") {
+                throw new Error("This Baileys socket does not support groupCreate.");
+            }
+
+            const result = await sock.groupCreate(
+                groupName,
+                memberList
+            );
+
+            const groupId = result?.id;
+
+            if (!groupId) {
+                throw new Error("WhatsApp did not return a group ID.");
+            }
+
+            let invite = null;
+
+            try {
+                invite = await sock.groupInviteCode(groupId);
+            } catch (_) {}
+
+            return reply(
+                "┏━━━━━━━━━━━━━━━━━━\n" +
+                "┃ ✅ GROUP CREATED\n" +
+                "┣━━━━━━━━━━━━━━━━━━\n" +
+                `┃ 📌 Name: ${groupName}\n` +
+                `┃ 👥 Participants: ${memberList.length}\n` +
+                `┃ 🆔 ID: ${groupId}\n` +
+                "┣━━━━━━━━━━━━━━━━━━\n" +
+                (invite
+                    ? `┃ 🔗 https://chat.whatsapp.com/${invite}\n`
+                    : "┃ ⚠️ Invite link unavailable\n") +
+                "┗━━━━━━━━━━━━━━━━━━"
+            );
+
+        } catch (error) {
+            console.error("[CREATEGC ERROR]", error);
+
+            return reply(
+                "❌ GROUP CREATION FAILED\n\n" +
+                `Reason: ${error?.message || "Unknown error"}\n\n` +
+                "Check that:\n" +
+                "• The bot is connected to WhatsApp.\n" +
+                "• The participants are valid.\n" +
+                "• Your WhatsApp account can create groups."
+            );
+        }
     }
-
-    // Usage: .creategc My Group Name @user 2348012345678
-    // Name = all args that are NOT a number / mention
-    // Participants = tagged users + numbers + quoted sender
-
-    const mentioned = m?.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
-    const quotedSender = m?.message?.extendedTextMessage?.contextInfo?.participant || null;
-
-    const participants = new Set();
-    for (const jid of mentioned) participants.add(jid);
-
-    const nameParts = [];
-    for (const arg of args) {
-      const clean = arg.replace(/^@/, "");
-      const num = digits(clean);
-      // If arg looks like a phone number (10+ digits), treat as participant
-      if (num.length >= 10 && /^\d+$/.test(clean)) {
-        participants.add(`${num}@s.whatsapp.net`);
-      } else if (arg.startsWith("@") && num.length >= 10) {
-        participants.add(`${num}@s.whatsapp.net`);
-      } else {
-        nameParts.push(arg);
-      }
-    }
-    if (quotedSender) participants.add(quotedSender);
-
-    const groupName = nameParts.join(" ").trim();
-
-    if (!groupName) {
-      return reply(
-        `┏━━━━━━━━━━━━━━━━━❍\n` +
-        `┃💨  🔥 *CREATEGC FAILED* 🔥\n` +
-        `┗━━━━━━━━━━━━━━━━━❍\n` +
-        `┃✧ *Usage*\n` +
-        `┃ ╼⟡ .creategc My Group Name @user\n` +
-        `┃ ╼⟡ .creategc My Group 2348012345678\n` +
-        `┃ ╼⟡ .creategc My Group (reply to someone)\n` +
-        `┗━━━━━━━━━━━━━━━━━❍`
-      );
-    }
-    if (participants.size === 0) {
-      return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *CREATEGC FAILED* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ Tag at least 1 person, or add a number, or reply to someone.\n┃ ╼⟡ Example: .creategc My Group @user\n┗━━━━━━━━━━━━━━━━━❍`);
-    }
-
-    await reply(`⏳ Creating group *${groupName}* with ${participants.size} member(s)...`);
-
-    try {
-      const result = await sock.groupCreate(groupName, [...participants]);
-      const groupId = result?.id || result?.gid || "";
-      const invite = groupId ? await sock.groupInviteCode(groupId).catch(() => null) : null;
-
-      return reply(
-        `┏━━━━━━━━━━━━━━━━━❍\n` +
-        `┃💨  🔥 *GROUP CREATED* 🔥\n` +
-        `┗━━━━━━━━━━━━━━━━━❍\n` +
-        `┃✧ *Name:* ${groupName}\n` +
-        `┃ ╼⟡ *Members:* ${participants.size}\n` +
-        `┃ ╼⟡ *Group ID:* ${groupId}\n` +
-        (invite ? `┃ ╼⟡ *Invite:* https://chat.whatsapp.com/${invite}\n` : ``) +
-        `┗━━━━━━━━━━━━━━━━━❍`
-      );
-    } catch (e) {
-      return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃💨  🔥 *CREATEGC FAILED* 🔥\n┗━━━━━━━━━━━━━━━━━❍\n┃✧ ${e.message}\n┃ ╼⟡ Make sure numbers are real WhatsApp numbers and not blocked.\n┗━━━━━━━━━━━━━━━━━❍`);
-    }
-  }
 };
