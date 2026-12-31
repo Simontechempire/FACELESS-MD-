@@ -1,118 +1,402 @@
-
 "use strict";
-// Commands/addtheme.js - FACELESS X MD - REAL SHARED THEME - STOCK BAILLEYS ONLY
-// .addtheme emerald - sets wallpaper + bubble color for EVERYONE. NOT pfp.
-// Reply to image + .addtheme pfp - changes group icon only
 
-const { proto } = require("@whiskeysockets/baileys");
-let generateID;
-try { ({ generateMessageIDV2: generateID } = require("@whiskeysockets/baileys")); } catch {}
-if (!generateID) { try { ({ generateMessageID: generateID } = require("@whiskeysockets/baileys")); } catch {} }
-
-function getContext(m) {
-  const msg = m?.message || {};
-  for (const t of ["extendedTextMessage", "imageMessage", "videoMessage", "documentMessage", "stickerMessage", "audioMessage"]) {
-    if (msg[t]?.contextInfo) return msg[t].contextInfo;
-  }
-  return {};
-}
-function getQuoted(m) { return getContext(m).quotedMessage || null; }
+// Commands/addtheme.js
+// FACELESS X MD
+// REAL WHATSAPP SHARED GROUP CHAT THEME
+// Changes wallpaper + bubble colours.
+// Does NOT change group icon or profile picture.
+// Group admin + bot admin required.
 
 const THEMES = {
-  "default": "Default-Blue@Minimal",
-  "blue": "Default-Blue@Minimal",
-  "default-blue": "Default-Blue@Minimal",
-  "emerald": "Emerald@Minimal",
-  "green": "WhatsApp-Green@Minimal",
-  "whatsapp-green": "WhatsApp-Green@Minimal",
-  "pink": "Pink@Minimal",
-  "red": "Red@Minimal",
-  "royal-blue": "Royal-Blue@Minimal",
-  "royalblue": "Royal-Blue@Minimal",
-  "purple": "Tyrian-Purple@Minimal",
-  "tyrian": "Tyrian-Purple@Minimal",
-  "tonal-blue": "Default-Blue@Tonal@Minimal",
-  "tonal-emerald": "Emerald@Tonal@Minimal",
-  "tonal-pink": "Pink@Tonal",
-  "tonal-red": "Red@Tonal",
-  "tonal-purple": "Tyrian-Purple@Tonal",
-  "tonal-green": "WhatsApp-Green@Tonal",
-  "newyear": "New-Year@Minimal",
-  "gryffindor": "Gryffindor@Minimal",
-  "hufflepuff": "Hufflepuff@Minimal",
-  "ravenclaw": "Ravenclaw@Minimal",
-  "slytherin": "Slytherin@Minimal",
+    default: {
+        colorScheme: "Default",
+        light: "#E8F0FF",
+        dark: "#18243B"
+    },
+    blue: {
+        colorScheme: "Default-Blue@Minimal",
+        light: "#DCEBFF",
+        dark: "#142C50"
+    },
+    emerald: {
+        colorScheme: "Emerald@Minimal",
+        light: "#D9F5E3",
+        dark: "#123D25"
+    },
+    green: {
+        colorScheme: "WhatsApp-Green",
+        light: "#D9F5DF",
+        dark: "#123D20"
+    },
+    pink: {
+        colorScheme: "Pink@Minimal",
+        light: "#FFE0EC",
+        dark: "#491B32"
+    },
+    red: {
+        colorScheme: "Red@Minimal",
+        light: "#FFE0E0",
+        dark: "#481717"
+    },
+    "royal-blue": {
+        colorScheme: "Royal-Blue",
+        light: "#DCE7FF",
+        dark: "#17264B"
+    },
+    royalblue: {
+        colorScheme: "Royal-Blue",
+        light: "#DCE7FF",
+        dark: "#17264B"
+    },
+    purple: {
+        colorScheme: "Tyrian-Purple",
+        light: "#F0DFFF",
+        dark: "#351641"
+    },
+    tyrian: {
+        colorScheme: "Tyrian-Purple",
+        light: "#F0DFFF",
+        dark: "#351641"
+    },
+    "tonal-blue": {
+        colorScheme: "Default-Blue@Tonal",
+        light: "#DCEBFF",
+        dark: "#142C50"
+    },
+    "tonal-emerald": {
+        colorScheme: "Emerald@Tonal",
+        light: "#D9F5E3",
+        dark: "#123D25"
+    },
+    "tonal-pink": {
+        colorScheme: "Pink@Tonal",
+        light: "#FFE0EC",
+        dark: "#491B32"
+    },
+    "tonal-red": {
+        colorScheme: "Red@Tonal",
+        light: "#FFE0E0",
+        dark: "#481717"
+    },
+    "tonal-purple": {
+        colorScheme: "Tyrian-Purple@Tonal",
+        light: "#F0DFFF",
+        dark: "#351641"
+    },
+    "tonal-green": {
+        colorScheme: "WhatsApp-Green@Tonal",
+        light: "#D9F5DF",
+        dark: "#123D20"
+    },
+    sunset: {
+        colorScheme: "Sunset-Orange",
+        light: "#FFE5D1",
+        dark: "#482313"
+    },
+    orange: {
+        colorScheme: "Sunset-Orange",
+        light: "#FFE5D1",
+        dark: "#482313"
+    },
+    cream: {
+        colorScheme: "Cream",
+        light: "#F5EBD6",
+        dark: "#352B1E"
+    },
+    lemon: {
+        colorScheme: "Lemon",
+        light: "#F7F4C5",
+        dark: "#383512"
+    },
+    lime: {
+        colorScheme: "Lime",
+        light: "#E8F5C9",
+        dark: "#273A12"
+    },
+    teal: {
+        colorScheme: "Merino-Teal",
+        light: "#D5F0ED",
+        dark: "#123B3A"
+    },
+    brown: {
+        colorScheme: "Brown",
+        light: "#F0DFCD",
+        dark: "#382419"
+    },
+    charcoal: {
+        colorScheme: "Charcoal-Green",
+        light: "#DCE8DD",
+        dark: "#17251C"
+    },
+    indigo: {
+        colorScheme: "Pearl-Indigo",
+        light: "#E0E2FF",
+        dark: "#20234C"
+    },
+    yellow: {
+        colorScheme: "Warm-Yellow",
+        light: "#FFF0BD",
+        dark: "#423313"
+    }
 };
 
-async function setSharedThemeStock(sock, jid, themeId) {
-  const messageId = generateID ? generateID(sock.user?.id) : `3EB0${Date.now().toString(16).toUpperCase()}${Math.random().toString(16).slice(2, 10).toUpperCase()}`;
-  const key = { remoteJid: jid, fromMe: true, id: messageId };
-  const protocolMessage = {
-    key: key,
-    type: proto.ProtocolMessage.Type.CHAT_THEME_SETTING,
-    chatThemeSetting: { themeId: themeId },
-  };
-  await sock.relayMessage(jid, { protocolMessage }, { messageId: messageId });
-  return true;
+function normalizeJid(jid = "") {
+    return jid.split(":")[0];
+}
+
+function isAdmin(participant) {
+    return (
+        participant?.admin === "admin" ||
+        participant?.admin === "superadmin"
+    );
+}
+
+// ===== YOUR METHOD - sendMessage with chatTheme =====
+async function setGroupTheme(sock, jid, theme) {
+    if (typeof sock.sendMessage !== "function") {
+        throw new Error("Baileys sendMessage is unavailable.");
+    }
+
+    return await sock.sendMessage(jid, {
+        chatTheme: {
+            colorScheme: theme.colorScheme,
+            wallpaper: {
+                type: "solid",
+                color: {
+                    light: theme.light,
+                    dark: theme.dark
+                },
+                doodle: true
+            }
+        }
+    });
+}
+
+async function resetGroupTheme(sock, jid) {
+    return await sock.sendMessage(jid, {
+        chatTheme: false
+    });
 }
 
 module.exports = {
-  name: "addtheme",
-  aliases: ["settheme", "grouptheme", "theme", "sharedtheme"],
-  desc: "Set REAL shared group theme - stock Baileys only",
-  category: "Group",
-  ownerOnly: false,
-  execute: async (a, b, c) => {
-    let sock, m, args, from, reply;
-    if (a?.sock) ({ sock, m, args = [], from, reply } = a);
-    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.key?.remoteJid; reply = ctx.reply; }
-    if (!reply) reply = async (t) => sock.sendMessage(from, { text: t }, { quoted: m });
+    name: "addtheme",
 
-    if (!from?.endsWith("@g.us")) return reply("❌ Group only.\n\nGo group, type:\n.addtheme emerald");
+    aliases: [
+        "settheme",
+        "grouptheme",
+        "theme",
+        "sharedtheme",
+        "resettheme"
+    ],
 
-    const input = (args.join(" ").trim().toLowerCase().split(/\s+/)[0] || "");
-    const quoted = getQuoted(m);
-    const quotedImage = quoted?.imageMessage;
-    const quotedDocImage = quoted?.documentMessage?.mimetype?.startsWith("image/") ? quoted.documentMessage : null;
+    desc: "Change shared WhatsApp group wallpaper and bubble colours.",
+    category: "Group",
 
-    if (!input && !quotedImage && !quotedDocImage) {
-      return reply(
-        `🎨 *SHARED GROUP THEME - REAL*\n` +
-        `Theme = wallpaper + bubble color for EVERYONE. NOT pfp.\n\n` +
-        `*Preset:*\n.addtheme emerald\n.addtheme blue\n.addtheme pink\n.addtheme red\n.addtheme purple\n.addtheme green\n.addtheme royal-blue\n.addtheme gryffindor\n\n` +
-        `*Group icon only:*\n[reply image] .addtheme pfp`
-      );
+    ownerOnly: false,
+    adminOnly: true,
+
+    execute: async (a, b, c) => {
+        let sock, m, args, from, reply;
+
+        if (a?.sock) {
+            ({ sock, m, args = [], from, reply } = a);
+        } else {
+            sock = a;
+            m = b;
+
+            const ctx = c || {};
+
+            args = ctx.args || [];
+            from = ctx.from || m?.key?.remoteJid;
+            reply = ctx.reply;
+        }
+
+        if (!sock || !m || !from) {
+            throw new Error("Missing command context.");
+        }
+
+        if (!reply) {
+            reply = async (text) => {
+                return sock.sendMessage(
+                    from,
+                    { text },
+                    { quoted: m }
+                );
+            };
+        }
+
+        if (!from.endsWith("@g.us")) {
+            return reply(
+                "❌ *GROUP ONLY*\n\n" +
+                "Use this command inside a WhatsApp group.\n\n" +
+                "Example: .addtheme emerald"
+            );
+        }
+
+        // VERIFY GROUP ADMINS
+
+        let metadata;
+
+        try {
+            metadata = await sock.groupMetadata(from);
+        } catch (error) {
+            console.error("[ADDTHEME METADATA]", error);
+
+            return reply(
+                "❌ Unable to retrieve group information."
+            );
+        }
+
+        const senderJid = normalizeJid(
+            m.key.participant || m.key.remoteJid
+        );
+
+        const botJid = normalizeJid(
+            sock.user?.id || ""
+        );
+
+        const sender = metadata.participants.find(
+            p => normalizeJid(p.id) === senderJid
+        );
+
+        const bot = metadata.participants.find(
+            p => normalizeJid(p.id) === botJid
+        );
+
+        if (!m.key.fromMe && !isAdmin(sender)) {
+            return reply(
+                "❌ *ADMIN ONLY*\n\n" +
+                "Only group admins can change the group theme."
+            );
+        }
+
+        if (!isAdmin(bot)) {
+            return reply(
+                "❌ *BOT IS NOT ADMIN*\n\n" +
+                "Promote FACELESS X MD to group admin first."
+            );
+        }
+
+        const input = args
+            .join(" ")
+            .trim()
+            .toLowerCase()
+            .split(/\s+/)[0] || "";
+
+        const groupName = metadata.subject || "This Group";
+
+        // SHOW AVAILABLE THEMES
+
+        if (!input) {
+            return reply(
+                "🎨 *FACELESS X MD - GROUP THEMES*\n\n" +
+                "*AVAILABLE THEMES*\n\n" +
+                "🟦 blue\n" +
+                "💚 emerald\n" +
+                "🟢 green\n" +
+                "🌸 pink\n" +
+                "❤️ red\n" +
+                "💜 purple\n" +
+                "👑 royal-blue\n" +
+                "🌅 sunset\n" +
+                "🟡 orange\n" +
+                "🤍 cream\n" +
+                "🍋 lemon\n" +
+                "💚 lime\n" +
+                "🩵 teal\n" +
+                "🤎 brown\n" +
+                "⚫ charcoal\n" +
+                "🔵 indigo\n" +
+                "💛 yellow\n\n" +
+                "*TONAL THEMES*\n" +
+                "tonal-blue\n" +
+                "tonal-emerald\n" +
+                "tonal-pink\n" +
+                "tonal-red\n" +
+                "tonal-purple\n" +
+                "tonal-green\n\n" +
+                "*EXAMPLE*\n" +
+                ".addtheme emerald\n\n" +
+                "*RESET*\n" +
+                ".resettheme\n\n" +
+                "🏢 FACELESS TECH"
+            );
+        }
+
+        try {
+            // RESET THEME
+
+            if (input === "reset" || input === "resettheme") {
+                await reply(
+                    "⏳ *RESETTING GROUP THEME...*"
+                );
+
+                await resetGroupTheme(sock, from);
+
+                return reply(
+                    "✅ *GROUP THEME RESET REQUEST SENT*\n\n" +
+                    `Group: ${groupName}\n\n` +
+                    "The shared theme has been reset to WhatsApp default.\n" +
+                    "Group icon remains unchanged.\n\n" +
+                    "🏢 FACELESS TECH"
+                );
+            }
+
+            // CHECK SELECTED THEME
+
+            const theme = THEMES[input];
+
+            if (!theme) {
+                return reply(
+                    `❌ Unknown theme: ${input}\n\n` +
+                    "Type .addtheme to see available themes."
+                );
+            }
+
+            await reply(
+                "⏳ *CHANGING GROUP THEME...*\n\n" +
+                `Group: ${groupName}\n` +
+                `Theme: ${input}\n\n` +
+                "Updating shared wallpaper and bubble colours..."
+            );
+
+            // SEND REAL WHATSAPP CHAT THEME REQUEST - YOUR METHOD
+
+            const result = await setGroupTheme(
+                sock,
+                from,
+                theme
+            );
+
+            console.log(
+                "[FACELESS ADDTHEME]",
+                {
+                    group: from,
+                    theme: input,
+                    messageId: result?.key?.id
+                }
+            );
+
+            return reply(
+                "✅ *GROUP THEME REQUEST SENT*\n\n" +
+                `Group: ${groupName}\n` +
+                `Theme: ${input}\n\n` +
+                "✔ Shared wallpaper request sent\n" +
+                "✔ Bubble colour request sent\n" +
+                "✔ Group icon unchanged\n\n" +
+                "WhatsApp must apply the theme on supported member devices. " +
+                "Successful sending does not confirm application on every device.\n\n" +
+                "🏢 FACELESS TECH"
+            );
+
+        } catch (error) {
+            console.error("[ADDTHEME ERROR]", error);
+
+            return reply(
+                "❌ *FAILED TO CHANGE GROUP THEME*\n\n" +
+                `${String(error.message || error).slice(0, 350)}\n\n` +
+                "Check your Baileys version and WhatsApp support."
+            );
+        }
     }
-
-    let groupName = "This Group";
-    try { const meta = await sock.groupMetadata(from); groupName = meta.subject || groupName; } catch {}
-
-    try {
-      if (input === "pfp") {
-        if (!quotedImage && !quotedDocImage) return reply("❌ For pfp, reply to image + .addtheme pfp");
-        await reply("⏳ Changing group icon (PFP only, NOT theme)...");
-        const { downloadContentFromMessage } = require("@whiskeysockets/baileys");
-        let stream = quotedImage ? await downloadContentFromMessage(quotedImage, "image") : await downloadContentFromMessage(quotedDocImage, "image");
-        let buffer = Buffer.alloc(0);
-        for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk]);
-        if (!buffer.length) return reply("❌ No fit download image.");
-        await sock.updateProfilePicture(from, buffer);
-        return reply(`✅ *GROUP ICON UPDATED*\nGroup: ${groupName}\nNote: This na only icon, no be theme.\nFor real theme: .addtheme emerald`);
-      }
-
-      if (input === "wallpaper" || input === "wall" || (!input && (quotedImage || quotedDocImage))) {
-        return reply(`❌ Custom wallpaper image no fit with stock Baileys.\n\nUse preset instead:\n.addtheme emerald\n.addtheme pink\n.addtheme blue`);
-      }
-
-      const themeId = THEMES[input];
-      if (!themeId) return reply(`❌ Unknown theme: ${input}\n\nTry: emerald, blue, pink, red, purple, green, royal-blue, gryffindor, hufflepuff, newyear\n\nExample: .addtheme emerald`);
-
-      await reply(`⏳ Sharing theme *${input}* to EVERYONE...\nWallpaper + bubble color, NOT pfp.`);
-      await setSharedThemeStock(sock, from, themeId);
-      return reply(`✅ *SHARED THEME SENT FOR EVERYONE*\n\nGroup: ${groupName}\nTheme: ${input} (${themeId})\nScope: Everyone\nMethod: stock Baileys protocolMessage (CHAT_THEME_SETTING)\n\nEvery member with new WhatsApp version go see new wallpaper + bubble color.\nGroup icon (pfp) no change.\n\n🏢 FACELESS TECH`);
-    } catch (e) {
-      console.error("[ADDTHEME ERROR]", e);
-      return reply(`❌ Failed to change theme.\n\n${String(e.message || "").slice(0, 200)}\n\nTry:\n• .addtheme emerald\n• Update bot, redeploy`);
-    }
-  }
 };
