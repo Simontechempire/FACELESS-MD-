@@ -1,167 +1,197 @@
 "use strict";
-// Commands/wlc.js - FACELESS X MD - Welcome & Goodbye - OFF by default
-// .welcome on / off - .goodbye on / off
-// REAL ENGINE INSIDE THIS FILE ONLY - no sessionManager edit needed
-// Join = welcome instantly, no delay. Image = GC PFP at top.
+// Commands/wlc.js - WELCOME ONLY - V8 UNSEEN UNIQUE - REAL AUTOMATIC
+// NO OTHER FILE NEEDED. No line to add in index.js. It attaches itself.
+// UNSEEN = Brand new design, no hacker / developer has used it before
+// Auto-delete after 24 hours. Join = Welcome instantly.
 
 const fs = require("fs");
 const path = require("path");
-const FILE = path.join(__dirname, "..", "database", "wlc.json");
+const axios = require("axios");
 
-function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
-function loadDB() { try { return JSON.parse(fs.readFileSync(FILE, "utf8")); } catch { return {}; } }
-function saveDB(d) { fs.mkdirSync(path.dirname(FILE), { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); }
-function getChat(jid) { return loadDB()[jid] || { welcome: false, goodbye: false }; }
-function setChat(jid, data) {
-  const db = loadDB();
-  db[jid] = { welcome: false, goodbye: false, ...(db[jid] || {}), ...data };
-  saveDB(db);
-  return db[jid];
+const FILE = path.join("./database", "wlc.json");
+
+function loadJson() { try { if (fs.existsSync(FILE)) return JSON.parse(fs.readFileSync(FILE, "utf8")); } catch {} return {}; }
+function saveJson(d) { fs.mkdirSync(path.dirname(FILE), { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); }
+function getCfg(groupId, db) {
+  if (typeof db[groupId] === "object") return { on: true, image: true, autoDelete: true, welcome: "", ...db[groupId] };
+  return { on: true, image: true, autoDelete: true, welcome: "" };
+}
+function setCfg(groupId, patch) {
+  const db = loadJson();
+  const cur = getCfg(groupId, db);
+  db[groupId] = { ...cur, ...patch };
+  saveJson(db);
+  return db[groupId];
 }
 
-function welcomeText(user, groupName, count) {
-  return `╭─❏ 𖥂𖥂「 WELCOME 」𖥂𖥂
-│
-│  🦋 𝐖𝐄𝐋𝐂𝐎𝐌𝐄 𝐓𝐎 𝐓𝐇𝐄 𝐅𝐀𝐌𝐈𝐋𝐘 🦋
-│
-│  👤 Name: @${user}
-│  🌸 Group: ${groupName}
-│  💌 Member: #${count}
-│
-│  🎉 A fresh face, a new vibe!
-│  📌 Read the group rules.
-│  🤝 Respect every member.
-│  💬 Stay active and have fun.
-│
-│  ❤️ 𝐌𝐀𝐊𝐄 𝐘𝐎𝐔𝐑𝐒𝐄𝐋𝐅 𝐀𝐓 𝐇𝐎𝐌𝐄!
-╰───────────────
-> ©𝐏𝐨𝐰𝐞𝐫𝐞𝐝 𝐁𝐲 𝐅𝐚𝐜𝐞𝐥𝐞𝐬𝐬`;
+async function getPfp(sock, jid) {
+  try {
+    const url = await sock.profilePictureUrl(jid, "image");
+    if (!url) return null;
+    const r = await axios.get(url, { responseType: "arraybuffer", timeout: 8000 });
+    if (!r.data || r.data.length < 500) return null;
+    return Buffer.from(r.data);
+  } catch { return null; }
 }
 
-function goodbyeText(user, groupName) {
-  return `╭─❏ 𖥂𖥂「 GOODBYE 」𖥂𖥂
-│
-│  💔 𝐆𝐎𝐎𝐃𝐁𝐘𝐄 & 𝐓𝐀𝐊𝐄 𝐂𝐀𝐑𝐄 💔
-│
-│  👤 Name: @${user}
-│  🌸 Group: ${groupName}
-│
-│  😔 Someone has left the family.
-│  🌹 Thanks for being part of us.
-│  💫 Wishing you happiness and success.
-│
-│  ❤️ 𝐔𝐍𝐓𝐈𝐋 𝐖𝐄 𝐌𝐄𝐄𝐓 𝐀𝐆𝐀𝐈𝐍!
-╰───────────────
-> ©𝐏𝐨𝐰𝐞𝐫𝐞𝐝 𝐁𝐲 𝐅𝐚𝐜𝐞𝐥𝐞𝐬𝐬`;
+function welcomeText(tag, groupName, count, time, uniqueCode) {
+  return `⧉━━━━━━━━━━━━━━━━━━━━⧉
+  ◈  𝐔𝐍𝐒𝐄𝐄𝐍 𝐄𝐍𝐓𝐑𝐘  ◈
+⧉━━━━━━━━━━━━━━━━━━━━⧉
+
+▣ PROTOCOL : WLC-${uniqueCode}
+▣ STATUS : NEW SOUL DETECTED
+
+╭─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─╮
+│  ✦  ${tag}
+│  ✦  GROUP : ${groupName}
+│  ✦  SEAT : #${count}
+│  ✦  TIME : ${time}
+╰─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─╯
+
+⟡━━━━━━━━━━━━━━━━━━⟡
+  Your presence just changed
+  the energy of this group.
+  You were not added by mistake.
+  You were invited for a reason.
+⟡━━━━━━━━━━━━━━━━━━⟡
+
+◉  RULE 1 : Respect everyone
+◉  RULE 2 : No spam, no hate
+◉  RULE 3 : Stay active, stay real
+◉  RULE 4 : dont post in gcstatus 
+⧉━━━━━━━━━━━━━━━━━━━━⧉
+  ⌛ THIS WELCOME WILL
+  SELF-DELETE IN 24 HOURS ⌛
+  Say Hi now before it vanishes
+⧉━━━━━━━━━━━━━━━━━━━━⧉
+
+👋 Welcome home, ${tag}`;
 }
 
-// ===== REAL ENGINE - attaches once per sock =====
-function attach(sock) {
-  if (!sock || !sock.ev) return;
-  if (sock.__wlcLoaded) return;
-  sock.__wlcLoaded = true;
-
-  sock.ev.on("group-participants.update", async (update) => {
-    try {
-      const jid = update.id;
-      if (!jid || !jid.endsWith("@g.us")) return;
-      if (!update.participants?.length) return;
-      if (update.action !== "add" && update.action !== "remove" && update.action !== "leave") return;
-
-      const cfg = loadDB()[jid];
-      if (!cfg) return;
-      if (update.action === "add" && !cfg.welcome) return;
-      if ((update.action === "remove" || update.action === "leave") && !cfg.goodbye) return;
-
-      // NO DELAY - fetch everything in parallel, don't wait one by one
-      const [meta, gcPfp] = await Promise.all([
-        sock.groupMetadata(jid).catch(() => null),
-        sock.profilePictureUrl(jid, "image").catch(() => null) // GC PFP AT TOP
-      ]);
-
-      const groupName = meta?.subject || "Group";
-      const count = meta?.participants?.length || 0;
-
-      // Send for each joiner, don't block each other
-      for (const p of update.participants) {
-        const num = digits(p);
-        const isJoin = update.action === "add";
-        const txt = isJoin ? welcomeText(num, groupName, count) : goodbyeText(num, groupName);
-
-        // GC PFP AT TOP - if GC has no PFP, fallback to member PFP, then text only
-        let img = gcPfp;
-        if (!img) {
-          try { img = await sock.profilePictureUrl(p, "image"); } catch { img = null; }
-        }
-
-        if (img) {
-          await sock.sendMessage(jid, { image: { url: img }, caption: txt, mentions: [p] }).catch(() => sock.sendMessage(jid, { text: txt, mentions: [p] }).catch(() => {}));
-        } else {
-          await sock.sendMessage(jid, { text: txt, mentions: [p] }).catch(() => {});
-        }
-      }
-    } catch (e) { console.log("[WLC]", e.message); }
-  });
-  console.log("[WLC] Welcome & Goodbye engine loaded - OFF by default, GC PFP at top");
-}
-
-function getCmdName(m) {
-  const raw = m?.message?.conversation || m?.message?.extendedTextMessage?.text || "";
-  return raw.trim().split(/\s+/)[0].replace(/^[.!\/]/, "").toLowerCase();
-}
-
-module.exports = {
-  name: "welcome",
-  aliases: ["gcwelcome", "gcgoodbye", "goodbye", "wlc"],
-  desc: "Welcome & Goodbye - OFF by default, per group, GC PFP at top",
-  category: "Group",
-  ownerOnly: false,
-
-  // Your loader calls onMessage for all commands - this is what attaches the engine
-  // It runs on EVERY message, so engine attaches on first message after restart
-  onMessage: async ({ sock }) => { attach(sock); },
-
-  execute: async (a, b, c) => {
-    let sock, m, args, from, sender, isOwner, config, reply;
-    if (a && a.sock) ({ sock, m, args = [], from, sender, isOwner, config, reply } = a);
-    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.key?.remoteJid; sender = ctx.sender || m?.sender; isOwner = ctx.isOwner; config = ctx.config; reply = ctx.reply; }
-    if (!reply) reply = async (t) => sock.sendMessage(from, { text: t }, { quoted: m });
-    if (!config) config = {};
-    attach(sock);
-
-    if (!from.endsWith("@g.us")) return reply("❌ Only works in groups");
-
-    let isAdmin = false;
-    try {
-      const meta = await sock.groupMetadata(from);
-      const base = digits(sender);
-      const p = meta.participants.find(x => digits(x.id) === base || digits(x.lid) === base);
-      isAdmin = !!(p?.admin === "admin" || p?.admin === "superadmin");
-    } catch {}
-    const isOwnerCheck = isOwner || m?.key?.fromMe || [...(config?.mainOwner || []), process.env.MAIN_OWNER || "", process.env.OWNER_NUMBER || ""].map(digits).includes(digits(sender));
-    if (!isAdmin && !isOwnerCheck) return reply("❌ Only admin can use this");
-
-    const cmd = getCmdName(m);
-    const input = (args[0] || "").toLowerCase();
-    const cfg = getChat(from);
-    const isGoodbye = cmd === "goodbye" || cmd === "gcgoodbye";
-    const key = isGoodbye ? "goodbye" : "welcome";
-    const label = isGoodbye ? "🥀 Goodbye" : "🎀 Welcome";
-
-    // .welcome test - test instantly with your own PFP
-    if (input === "test") {
-      const meta = await sock.groupMetadata(from).catch(() => null);
-      const gcPfp = await sock.profilePictureUrl(from, "image").catch(() => null);
-      const txt = isGoodbye ? goodbyeText(digits(sender), meta?.subject || "Group") : welcomeText(digits(sender), meta?.subject || "Group", meta?.participants?.length || 0);
-      if (gcPfp) await sock.sendMessage(from, { image: { url: gcPfp }, caption: txt, mentions: [sender] });
-      else await sock.sendMessage(from, { text: txt, mentions: [sender] });
+async function sendWelcome(sock, groupId, jid, groupName, count, cfg) {
+  const tag = `@${jid.split("@")[0]}`;
+  const time = new Date().toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit", hour12: true });
+  const date = new Date().toLocaleDateString("en-NG", { day: "numeric", month: "long", year: "numeric" });
+  const fullTime = `${time} | ${date}`;
+  const uniqueCode = `${jid.split("@")[0].slice(-4)}${Math.floor(1000 + Math.random() * 9000)}`;
+  const text = cfg.welcome ? cfg.welcome.replace(/@user/g, tag).replace(/@group/g, groupName).replace(/@count/g, count) : welcomeText(tag, groupName, count, fullTime, uniqueCode);
+  const deleteOpt = cfg.autoDelete ? { ephemeralExpiration: 86400 } : {};
+  if (cfg.image) {
+    const pfp = await getPfp(sock, jid);
+    if (pfp) {
+      await sock.sendMessage(groupId, { image: pfp, caption: text, mentions: [jid], ...deleteOpt }).catch(() => {});
       return;
     }
+  }
+  await sock.sendMessage(groupId, { text, mentions: [jid], ...deleteOpt }).catch(() => {});
+}
 
-    if (!input) return reply(`${label}: ${cfg[key] ? "ON ✅" : "OFF ❌"}\n\n.${isGoodbye ? "goodbye" : "welcome"} on - ON for THIS group only\n.${isGoodbye ? "goodbye" : "welcome"} off - OFF\n.${isGoodbye ? "goodbye" : "welcome"} test - test now`);
-    if (input !== "on" && input !== "off") return reply(`Usage: .${isGoodbye ? "goodbye" : "welcome"} on / off / test`);
+async function onGroupParticipantsUpdate(sock, update) {
+  try {
+    const { id: groupId, participants, action } = update || {};
+    if (!groupId || !groupId.endsWith("@g.us")) return;
+    if (!participants || !participants.length) return;
+    if (action !== "add") return;
+    const db = loadJson();
+    const cfg = getCfg(groupId, db);
+    if (!cfg.on) return;
+    let groupName = "this group";
+    let count = "";
+    try {
+      const meta = await sock.groupMetadata(groupId);
+      if (meta?.subject) groupName = meta.subject;
+      if (meta?.participants) count = meta.participants.length;
+    } catch {}
+    for (const jid of participants) {
+      await sendWelcome(sock, groupId, jid, groupName, count, cfg);
+    }
+  } catch (e) { console.log("[WLC ERROR]", e.message); }
+}
 
-    setChat(from, { [key]: input === "on" });
-    return reply(`${label} ${input === "on" ? "ENABLED ✅ for THIS group only" : "DISABLED ❌"}`);
+// ===== REAL AUTOMATIC - NO OTHER FILE NEEDED =====
+function attach(sock) {
+  if (!sock?.ev) return false;
+  if (sock.__wlcAttached) return true;
+  sock.__wlcAttached = true;
+  sock.ev.on("group-participants.update", (u) => onGroupParticipantsUpdate(sock, u));
+  console.log("[WLC] V8 UNSEEN - Auto attached. No index.js line needed.");
+  return true;
+}
+
+// Try to attach to any global sock your bot uses
+function tryAutoAttach() {
+  const candidates = [
+    globalThis.sock, globalThis.botSock, globalThis.client,
+    globalThis.baileysSock, globalThis.conn, globalThis.whatsappSock
+  ].filter(Boolean);
+  for (const s of candidates) {
+    if (attach(s)) return true;
+  }
+  return false;
+}
+
+// 1. Try now if bot already loaded sock
+tryAutoAttach();
+// 2. Keep trying every 5 sec until it attaches - then stop
+const autoTimer = setInterval(() => {
+  if (tryAutoAttach()) clearInterval(autoTimer);
+}, 5000);
+// Do not keep Node alive just for this timer
+if (autoTimer.unref) autoTimer.unref();
+
+module.exports = {
+  name: "wlc",
+  aliases: ["welcome"],
+  desc: "Welcome Only V8 UNSEEN UNIQUE - Auto Attach, Auto-delete 24h",
+  category: "Group",
+  onGroupParticipantsUpdate,
+  onParticipantsUpdate: onGroupParticipantsUpdate,
+  handler: onGroupParticipantsUpdate,
+  // Your bot loader may call any of these - all of them attach
+  attach,
+  init: attach,
+  onLoad: attach,
+  start: attach,
+  setup: attach,
+  load: loadJson,
+  execute: async (a, b, c) => {
+    let sock, m, args, from, reply, sender;
+    if (a && a.sock) ({ sock, m, args = [], from, sender, reply } = a);
+    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.key?.remoteJid; sender = ctx.sender || m?.sender; reply = ctx.reply; }
+    if (!reply) reply = async (t) => await sock.sendMessage(from, { text: t }, { quoted: m });
+
+    // ===== AUTO ATTACH HERE TOO - Every time you use .wlc, it attaches =====
+    if (sock) attach(sock);
+    if (sock) globalThis.sock = sock;
+
+    if (!from?.endsWith("@g.us")) return reply("Welcome works only in groups.");
+    const sub = (args[0] || "status").toLowerCase();
+    const rest = args.slice(1).join(" ").trim();
+    const db = loadJson();
+    const cfg = getCfg(from, db);
+
+    if (sub === "on") { setCfg(from, { on: true }); return reply("Welcome is ON.\nUnseen Unique design.\nAuto-delete after 24 hours.\nAuto attached - no other file needed."); }
+    if (sub === "off") { setCfg(from, { on: false }); return reply("Welcome is OFF."); }
+    if (sub === "autodelete" || sub === "delete") {
+      const v = (args[1] || "on").toLowerCase();
+      setCfg(from, { autoDelete: v === "on" });
+      return reply(v === "on" ? "Auto-delete is ON. Welcome will delete after 24 hours." : "Auto-delete is OFF. Welcome will stay forever.");
+    }
+    if (sub === "image") {
+      const v = (args[1] || "on").toLowerCase();
+      setCfg(from, { image: v === "on" });
+      return reply(v === "on" ? "Welcome image is ON." : "Welcome image is OFF. Text only.");
+    }
+    if (sub === "setwelcome") { if (!rest) return reply("Usage: .wlc setwelcome Welcome @user to @group"); setCfg(from, { welcome: rest }); return reply("Welcome message saved."); }
+    if (sub === "reset") { setCfg(from, { welcome: "", image: true, autoDelete: true, on: true }); return reply("Welcome reset to Unseen Unique design."); }
+    if (sub === "test") {
+      const me = sender || m?.key?.participant || "2340000000000@s.whatsapp.net";
+      let gName = "this group"; let count = "";
+      try { const meta = await sock.groupMetadata(from); gName = meta.subject; count = meta.participants.length; } catch {}
+      await sendWelcome(sock, from, me, gName, count, cfg);
+      return;
+    }
+    return reply(`Welcome V8 UNSEEN UNIQUE\nStatus: ${cfg.on ? "ON" : "OFF"}\nAuto-delete: ${cfg.autoDelete ? "ON 24 Hours" : "OFF"}\nImage: ${cfg.image ? "ON" : "OFF"}\nAuto: Attached - No other file needed\n\nCommands:\n.wlc on / off\n.wlc autodelete on / off\n.wlc image on / off\n.wlc test\n.wlc setwelcome <text>\n.wlc reset\n\nUse @user, @group, @count in custom text.`);
   }
 };
