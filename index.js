@@ -2,20 +2,13 @@
 // FACELESS X MD - index.js - FIXED FOR RENDER / BAILEYS 7.x FROZEN ESM
 // + ANTI-BAN DELAY INSIDE - Bot is now SLOW - 2s to 4s
 // .antiban - status | .antiban on | .antiban off
+// FIXED: No top-level sock.ev.on, vv inside patchSocket, correct filename
 
 const express = require("express");
 const path = require("path");
 const fs = require("fs-extra");
 const config = require("./config");
 require("./lib/event.js");
-const vv = require("./commands/zviewonce.js");
-sock.ev.on("messages.upsert", async ({ messages }) => {
-  const m = messages[0];
-  if (!m?.message) return;
-  // INSTANT - no await for other commands, no delay
-  await vv.onMessage({ sock, m, from: m.key.remoteJid });
-  // ... your other handlers below
-});
 
 // ===== YOUR LINKS =====
 const CHANNEL_ID = "0029Vb9uZiu29757yRj60c09";
@@ -25,8 +18,8 @@ const GROUP_INVITE = "Jtp4KO74xtb9rcQqVDJtA1";
 
 // ===== ANTI-BAN DELAY - INSIDE INDEX.JS - NO SEPARATE FILE =====
 let ANTIBAN_ON = true;
-let ANTIBAN_MIN = 2000; // 2 sec
-let ANTIBAN_MAX = 4000; // 4 sec
+let ANTIBAN_MIN = 2000;
+let ANTIBAN_MAX = 4000;
 let antibanLastSend = 0;
 let antibanQueue = [];
 let antibanBusy = false;
@@ -68,8 +61,6 @@ function applyAntiBanToSocket(sock){
   sock.__antibanApplied = true;
   const originalSend = sock.sendMessage.bind(sock);
   sock.sendMessage = async (jid, content, options = {}) => {
-    // .antiban commands must send fast, else they also get delayed - allow direct
-    // But normal messages go through queue
     return new Promise((resolve)=>{
       antibanQueue.push({ originalSend, jid, content, options, resolve });
       antibanProcess();
@@ -78,7 +69,6 @@ function applyAntiBanToSocket(sock){
   console.log("[ANTIBAN] ✅ Applied inside index.js - Bot SLOW 2s-4s");
   return sock;
 }
-// Expose for sessionManager / commands
 global.__antibanOn = () => ANTIBAN_ON;
 global.__antibanSet = (v) => { ANTIBAN_ON = !!v; };
 global.__antibanStatus = () => ({ on: ANTIBAN_ON, min: ANTIBAN_MIN, max: ANTIBAN_MAX, queue: antibanQueue.length });
@@ -144,30 +134,39 @@ function patchSocket(sock) {
   if (!sock || sock.__facelessPatched) return sock;
   sock.__facelessPatched = true;
 
-  // ===== APPLY ANTI-BAN HERE - EVERY SOCKET GETS SLOW =====
   applyAntiBanToSocket(sock);
 
-  // ===== .antiban COMMAND - HANDLED INSIDE INDEX.JS =====
+  // ===== VV - INSIDE patchSocket, sock EXISTS here ✅ =====
+  let vv = null;
+  try { vv = require("./commands/viewonce.js"); } catch { try { vv = require("./Commands/viewonce.js"); } catch (e) { console.log("[VV] Not found, skipping auto-viewonce"); } }
+
+  // ===== ONE messages.upsert here - VV + ANTIBAN together =====
   sock.ev.on("messages.upsert", async ({ messages }) => {
-    try{
+    try {
       const m = messages?.[0];
-      if(!m || m.key.fromMe) return;
+      if (!m?.message) return;
+
+      // VV AUTO - INSTANT
+      if (vv?.onMessage) {
+        try { await vv.onMessage({ sock, m, from: m.key.remoteJid }); } catch (e) { console.log("[VV]", e.message); }
+      }
+
+      // .antiban command
+      if (m.key.fromMe) return;
       const text = (m.message?.conversation || m.message?.extendedTextMessage?.text || m.message?.imageMessage?.caption || "").trim().toLowerCase();
-      if(!text.startsWith(".antiban")) return;
+      if (!text.startsWith(".antiban")) return;
       const arg = text.split(" ")[1] || "";
       const from = m.key.remoteJid;
-      // Use original send to avoid delay loop for this reply - we use queue but it will still work
-      // We bypass queue by calling the wrapped send - it will be delayed 2s, that's okay
-      if(arg === "on"){
+      if (arg === "on") {
         ANTIBAN_ON = true;
         await sock.sendMessage(from, { text: `╭─〔 ANTI-BAN ✅ 〕─⬢\n┊ Status: ON\n┊ Delay: 2s to 4s\n┊ Bot is now SLOW - Safe from ban\n╰────────────────────⬢` }, { quoted: m });
-      } else if(arg === "off"){
+      } else if (arg === "off") {
         ANTIBAN_ON = false;
         await sock.sendMessage(from, { text: `╭─〔 ANTI-BAN ❌ 〕─⬢\n┊ Status: OFF\n┊ Bot is now FAST - Risk of ban!\n┊ Type .antiban on to turn ON\n╰────────────────────⬢` }, { quoted: m });
       } else {
         await sock.sendMessage(from, { text: `╭─〔 ANTI-BAN 🛡️ 〕─⬢\n┊ Status: ${ANTIBAN_ON ? "ON ✅" : "OFF ❌"}\n┊ Delay: 2s to 4s\n┊ Queue: ${antibanQueue.length} waiting\n┊\n┊ .antiban on - Turn ON slow\n┊ .antiban off - Turn OFF fast\n╰────────────────────⬢` }, { quoted: m });
       }
-    }catch(e){ console.log("[ANTIBAN CMD]", e.message); }
+    } catch (e) { console.log("[PATCH UPSERT]", e.message); }
   });
 
   sock.ev.on("connection.update", async (update) => {
@@ -199,18 +198,15 @@ function patchSocket(sock) {
   return sock;
 }
 
-// ===== FIXED PATCH - NO DIRECT ASSIGNMENT =====
 function wrappedMakeWASocket(...args) {
   const sock = origMakeWASocket(...args);
   return patchSocket(sock);
 }
 
-// Expose for lib/sessionManager.js to use - this is how patch now works
 global.__facelessMakeWASocket = wrappedMakeWASocket;
 global.__facelessPatchSocket = patchSocket;
 global.__facelessOrigMakeWASocket = origMakeWASocket;
 
-// Try defineProperty - if frozen, catch and continue, DO NOT CRASH
 try {
   Object.defineProperty(Baileys, "makeWASocket", { value: wrappedMakeWASocket, writable: true, configurable: true, enumerable: true });
   console.log("[PATCH] Baileys.makeWASocket patched via defineProperty ✅");
