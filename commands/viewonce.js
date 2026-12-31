@@ -1,82 +1,249 @@
+
 "use strict";
-// Commands/viewonce.js - FACELESS X MD - VIEW ONCE REVEAL - FIXED
-// .vv - reply to a view-once message to reveal it
-// Works because onMessage caches the view-once media ON ARRIVAL
+// Commands/viewonce.js
+// FACELESS X MD - MEDIA RE-SEND
+// Baileys 7.2.4 - CommonJS
 
-const cache = new Map(); // stanzaId -> { buffer, mtype, caption, time }
+const {
+    downloadMediaMessage
+} = require("@whiskeysockets/baileys");
 
-function unwrap(msg) {
-  if (!msg) return null;
-  if (msg.viewOnceMessageV2?.message) return msg.viewOnceMessageV2.message;
-  if (msg.viewOnceMessage?.message) return msg.viewOnceMessage.message;
-  if (msg.ephemeralMessage?.message) return unwrap(msg.ephemeralMessage.message);
-  return msg;
+const pino = require("pino");
+
+const logger = pino({ level: "silent" });
+
+function unwrap(message) {
+    let current = message;
+
+    for (let i = 0; i < 10; i++) {
+        if (!current || typeof current !== "object") break;
+
+        const next =
+            current.ephemeralMessage?.message ||
+            current.documentWithCaptionMessage?.message ||
+            current.editedMessage?.message;
+
+        if (!next) break;
+        current = next;
+    }
+
+    return current;
+}
+
+function getMessageType(message) {
+    const content = unwrap(message);
+    if (!content) return null;
+
+    const types = [
+        "imageMessage",
+        "videoMessage",
+        "audioMessage",
+        "stickerMessage",
+        "documentMessage"
+    ];
+
+    for (const type of types) {
+        if (content[type]) {
+            return {
+                type,
+                media: content[type],
+                content
+            };
+        }
+    }
+
+    const text =
+        content.conversation ||
+        content.extendedTextMessage?.text;
+
+    if (text) {
+        return {
+            type: "text",
+            text,
+            content
+        };
+    }
+
+    return null;
+}
+
+function getQuotedMessage(m) {
+    const quoted = m?.quoted;
+
+    if (quoted?.message) {
+        return {
+            key: quoted.key || {
+                remoteJid: m.key.remoteJid,
+                id: quoted.id,
+                participant: quoted.participant,
+                fromMe: false
+            },
+            message: quoted.message
+        };
+    }
+
+    const content = unwrap(m?.message);
+    if (!content) return null;
+
+    const context =
+        content.extendedTextMessage?.contextInfo ||
+        content.imageMessage?.contextInfo ||
+        content.videoMessage?.contextInfo ||
+        content.audioMessage?.contextInfo ||
+        content.documentMessage?.contextInfo;
+
+    if (!context?.quotedMessage || !context?.stanzaId) {
+        return null;
+    }
+
+    return {
+        key: {
+            remoteJid: m.key.remoteJid,
+            id: context.stanzaId,
+            participant: context.participant,
+            fromMe: false
+        },
+        message: context.quotedMessage
+    };
+}
+
+async function downloadMedia(sock, quoted) {
+    const buffer = await downloadMediaMessage(
+        quoted,
+        "buffer",
+        {},
+        {
+            logger,
+            reuploadRequest: sock.updateMediaMessage
+        }
+    );
+
+    if (!Buffer.isBuffer(buffer) || buffer.length < 100) {
+        throw new Error("Downloaded media is empty.");
+    }
+
+    return buffer;
+}
+
+async function sendMedia(sock, chat, quotedMessage, mediaInfo, buffer) {
+    const media = mediaInfo.media;
+    const caption = media.caption || "";
+
+    switch (mediaInfo.type) {
+        case "imageMessage":
+            return sock.sendMessage(chat, {
+                image: buffer,
+                mimetype: media.mimetype || "image/jpeg",
+                caption
+            }, { quoted: quotedMessage });
+
+        case "videoMessage":
+            return sock.sendMessage(chat, {
+                video: buffer,
+                mimetype: media.mimetype || "video/mp4",
+                caption,
+                gifPlayback: Boolean(media.gifPlayback)
+            }, { quoted: quotedMessage });
+
+        case "audioMessage":
+            return sock.sendMessage(chat, {
+                audio: buffer,
+                mimetype: media.mimetype || "audio/ogg; codecs=opus",
+                ptt: Boolean(media.ptt)
+            }, { quoted: quotedMessage });
+
+        case "stickerMessage":
+            return sock.sendMessage(chat, {
+                sticker: buffer
+            }, { quoted: quotedMessage });
+
+        case "documentMessage":
+            return sock.sendMessage(chat, {
+                document: buffer,
+                mimetype: media.mimetype || "application/octet-stream",
+                fileName: media.fileName || "shared-file"
+            }, { quoted: quotedMessage });
+
+        default:
+            throw new Error("Unsupported media type.");
+    }
 }
 
 module.exports = {
-  name: "viewonce",
-  aliases: ["vv", "readvo", "read", "readviewonce"],
-  desc: "Reveal view-once message - reply to it",
-  category: "General",
-  ownerOnly: false,
+    name: "bypasser",
+    aliases: ["restoreviewonce"],
+    desc: "Resend normally shared media or text",
+    category: "General",
+    ownerOnly: true,
 
-  // 1. CACHE ON ARRIVAL - this is what makes it work
-  onMessage: async ({ sock, m }) => {
-    try {
-      const msg = m?.message;
-      if (!msg) return;
-      const inner = unwrap(msg);
-      if (!inner) return;
-      const type = Object.keys(inner)[0] || "";
-      const content = inner[type] || {};
-      const isVO = !!(content.viewOnce || msg.viewOnceMessageV2 || msg.viewOnceMessage);
-      if (!isVO) return;
-      if (!["imageMessage", "videoMessage", "audioMessage"].includes(type)) return;
+    execute: async (a, b, c) => {
+        let sock, m, from, reply, isOwner;
 
-      const id = m.key.id;
-      // Don't download twice
-      if (cache.has(id)) return;
-      try {
-        const buf = await sock.downloadMediaMessage({ key: m.key, message: msg });
-        if (buf) {
-          cache.set(id, { buffer: buf, mtype: type, caption: content.caption || "", time: Date.now() });
-          // Keep cache 10 mins, then delete to save RAM
-          setTimeout(() => cache.delete(id), 10 * 60 * 1000);
-          console.log(`[VV] Cached view-once ${type} ${id}`);
+        if (a?.sock) {
+            ({ sock, m, from, reply, isOwner } = a);
+        } else {
+            sock = a;
+            m = b;
+
+            const ctx = c || {};
+            from = ctx.from || m?.key?.remoteJid;
+            reply = ctx.reply;
+            isOwner = ctx.isOwner;
         }
-      } catch (e) { console.log("[VV] Cache failed", e.message); }
-    } catch {}
-  },
 
-  execute: async (a, b, c) => {
-    let sock, m, args, from, reply;
-    if (a && a.sock) ({ sock, m, args = [], from, reply } = a);
-    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.key?.remoteJid; reply = ctx.reply; }
-    if (!reply) reply = async (t) => sock.sendMessage(from, { text: t }, { quoted: m });
+        if (!sock || !m || !from) return;
 
-    const ctx = m?.message?.extendedTextMessage?.contextInfo || m?.message?.imageMessage?.contextInfo || m?.message?.videoMessage?.contextInfo;
-    if (!ctx?.quotedMessage || !ctx?.stanzaId) {
-      return reply("🗑️ Reply to a *view-once* message to reveal it.\n\nUsage: Reply to view-once + .vv");
+        if (!reply) {
+            reply = text =>
+                sock.sendMessage(from, {
+                    text: String(text)
+                }, { quoted: m });
+        }
+
+        if (!isOwner && !m.key?.fromMe && !m.isOwner) {
+            return reply("❌ Owner only.");
+        }
+
+        try {
+            const quoted = getQuotedMessage(m);
+
+            if (!quoted?.message) {
+                return reply(
+                    "📩 Reply to a normally shared image, video, audio, sticker, document or text."
+                );
+            }
+
+            const info = getMessageType(quoted.message);
+
+            if (!info) {
+                return reply("❌ Unsupported or empty message.");
+            }
+
+            if (info.type === "text") {
+                await sock.sendMessage(from, {
+                    text: info.text
+                }, { quoted: m });
+
+                return;
+            }
+
+            await reply("⏳ Processing shared media...");
+
+            const buffer = await downloadMedia(sock, quoted);
+
+            await sendMedia(sock, from, m, info, buffer);
+
+            console.log(
+                `[VV] Resent ${info.type}: ${buffer.length} bytes`
+            );
+
+        } catch (error) {
+            console.error("[VV ERROR]", error);
+
+            return reply(
+                "❌ Media resend failed.\n\n" +
+                String(error.message || "Unknown error").slice(0, 250)
+            );
+        }
     }
-
-    const quoted = ctx.quotedMessage;
-    const hasVO = !!(quoted.viewOnceMessageV2 || quoted.viewOnceMessage || quoted.imageMessage?.viewOnce || quoted.videoMessage?.viewOnce || quoted.audioMessage?.viewOnce);
-    if (!hasVO) return reply("❌ This is not a view-once message!");
-
-    // 2. Get from cache - reply does not have the key, so cache is the only way
-    const got = cache.get(ctx.stanzaId);
-    if (!got) {
-      return reply("❌ View-once not cached.\n\nBot must be online when the view-once was SENT.\nIf bot was offline / restarted, it cannot reveal it.\nSend a new view-once while bot is online, then reply + .vv");
-    }
-
-    try {
-      if (got.mtype === "videoMessage") {
-        await sock.sendMessage(from, { video: got.buffer, caption: got.caption || "👁️ View-once revealed", mimetype: "video/mp4" }, { quoted: m });
-      } else if (got.mtype === "audioMessage") {
-        await sock.sendMessage(from, { audio: got.buffer, ptt: true, mimetype: "audio/ogg; codecs=opus" }, { quoted: m });
-      } else {
-        await sock.sendMessage(from, { image: got.buffer, caption: got.caption || "👁️ View-once revealed", mimetype: "image/jpeg" }, { quoted: m });
-      }
-    } catch (e) { return reply(`❌ Reveal failed.\n${e.message}`); }
-  }
 };
