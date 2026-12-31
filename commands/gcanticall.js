@@ -1,224 +1,472 @@
+
 "use strict";
-// Commands/gcanticall.js - FACELESS X MD - FIXED v2
-// FIX: Now REALLY tries to CUT call, not only warn
-// .gcanticall on / off / status - Reject non-admin group calls
-// MUST attach engine in index.js on startup, not only on command
+
+// ============================================
+// FACELESS X MD - GC ANTICALL
+// Baileys 7.2.4
+// .gcanticall on / off / status
+// ============================================
 
 const fs = require("fs");
 const path = require("path");
-const DIR = "./database";
 
-function digits(v) { return String(v || "").split("@")[0].split(":")[0].replace(/\D/g, ""); }
-function getFile(botId) { return path.join(DIR, `gcanticall_${botId}.json`); }
-function load(botId) { try { const f = getFile(botId); if (!fs.existsSync(f)) return {}; return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } }
-function save(botId, data) { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(getFile(botId), JSON.stringify(data, null, 2)); }
-
-function getParticipantIds(p) {
-  const s = new Set();
-  for (const v of [p?.id, p?.lid, p?.phoneNumber, p?.jid, p?.pn]) { const d = digits(v); if (d) s.add(d); }
-  return [...s];
-}
-
-async function getGroupInfo(sock, chat) {
-  try {
-    const metadata = await sock.groupMetadata(chat);
-    const admins = new Set();
-    let botAdmin = false;
-    const botIds = new Set([digits(sock.user?.id), digits(sock.user?.lid)].filter(Boolean));
-    for (const p of metadata.participants) {
-      if (p.admin === "admin" || p.admin === "superadmin") {
-        for (const id of getParticipantIds(p)) admins.add(id);
-        if (getParticipantIds(p).some(id => botIds.has(id))) botAdmin = true;
-      }
-    }
-    return { metadata, admins, botAdmin };
-  } catch { return { metadata: null, admins: new Set(), botAdmin: false }; }
-}
-
-function extractCaller(c) {
-  let callerJid = c.from || c.caller || c.peerJid || c.participant || null;
-  if (callerJid && String(callerJid).endsWith("@g.us")) {
-    if (Array.isArray(c.participants) && c.participants.length) {
-      for (const p of c.participants) {
-        const cand = typeof p === "string" ? p : (p?.id || p?.jid || p?.participant);
-        if (cand && !String(cand).endsWith("@g.us")) { callerJid = cand; break; }
-      }
-    }
-    if (String(callerJid).endsWith("@g.us")) callerJid = null;
-  }
-  return callerJid;
-}
-
-// FIXED: Try 3 reject methods - one go work depending on Baileys version
-async function cutCall(sock, call) {
-  const callId = call.id || call.callId;
-  const callerJid = extractCaller(call);
-  const groupJid = call.groupJid || call.chatId || call.from;
-  const callerDigits = digits(callerJid);
-  const errors = [];
-
-  if (!callId) { console.log("[GCANTICALL] No callId"); return false; }
-
-  // Method 1: rejectCall(callId, callerJid) - Baileys v6 standard
-  try {
-    const target = callerJid?.includes("@") ? callerJid : callerDigits + "@s.whatsapp.net";
-    await sock.rejectCall(callId, target);
-    console.log(`[GCANTICALL] CUT OK via Method 1: ${callerDigits}`);
-    return true;
-  } catch (e) { errors.push("M1: " + e.message.slice(0, 80)); }
-
-  // Method 2: rejectCall(callId, groupJid) - Group call needs group JID
-  try {
-    if (groupJid) {
-      await sock.rejectCall(callId, groupJid);
-      console.log(`[GCANTICALL] CUT OK via Method 2 (groupJid): ${callerDigits}`);
-      return true;
-    }
-  } catch (e) { errors.push("M2: " + e.message.slice(0, 80)); }
-
-  // Method 3: rejectCall(callId, caller LID) - LID format
-  try {
-    await sock.rejectCall(callId, callerDigits + "@lid");
-    console.log(`[GCANTICALL] CUT OK via Method 3 (lid): ${callerDigits}`);
-    return true;
-  } catch (e) { errors.push("M3: " + e.message.slice(0, 80)); }
-
-  // Method 4: rejectCall with full call object (new Baileys)
-  try {
-    if (typeof sock.rejectCall === "function") {
-      await sock.rejectCall(call);
-      console.log(`[GCANTICALL] CUT OK via Method 4 (object): ${callerDigits}`);
-      return true;
-    }
-  } catch (e) { errors.push("M4: " + e.message.slice(0, 80)); }
-
-  console.log(`[GCANTICALL] ALL CUT FAILED for ${callerDigits}:`, errors.join(" | "));
-  return false;
-}
-
+const DIR = path.join(__dirname, "..", "database");
 const attached = new WeakSet();
-function attachEngine(sock) {
-  if (!sock || attached.has(sock)) return;
-  attached.add(sock);
+const processing = new Set();
 
-  sock.ev.on('call', async (calls) => {
+function digits(value) {
+    return String(value || "")
+        .split("@")[0]
+        .split(":")[0]
+        .replace(/\D/g, "");
+}
+
+function getFile(botId) {
+    return path.join(DIR, `gcanticall_${botId}.json`);
+}
+
+function load(botId) {
     try {
-      for (const c of calls) {
+        const data = JSON.parse(
+            fs.readFileSync(getFile(botId), "utf8")
+        );
+
+        return data && typeof data === "object" ? data : {};
+    } catch {
+        return {};
+    }
+}
+
+function save(botId, data) {
+    fs.mkdirSync(DIR, { recursive: true });
+
+    fs.writeFileSync(
+        getFile(botId),
+        JSON.stringify(data, null, 2)
+    );
+}
+
+function isAdmin(participant) {
+    return (
+        participant?.admin === "admin" ||
+        participant?.admin === "superadmin"
+    );
+}
+
+function participantIds(participant) {
+    return [
+        participant?.id,
+        participant?.lid,
+        participant?.phoneNumber,
+        participant?.jid,
+        participant?.pn
+    ].filter(Boolean).map(String);
+}
+
+function findParticipant(participants, jid) {
+    if (!jid) return null;
+
+    const target = String(jid);
+
+    const exact = participants.find(participant =>
+        participantIds(participant).includes(target)
+    );
+
+    if (exact) return exact;
+
+    const number = digits(target);
+    if (number.length < 7) return null;
+
+    return participants.find(participant =>
+        participantIds(participant).some(
+            id => digits(id) === number
+        )
+    ) || null;
+}
+
+async function getGroupInfo(sock, group, caller) {
+    const metadata = await sock.groupMetadata(group);
+    const participants = metadata.participants || [];
+
+    const callerParticipant = findParticipant(
+        participants,
+        caller
+    );
+
+    const botParticipant = findParticipant(
+        participants,
+        sock.user?.id
+    );
+
+    return {
+        metadata,
+        callerAdmin: isAdmin(callerParticipant),
+        botAdmin: isAdmin(botParticipant)
+    };
+}
+
+function getOwnerNumbers(config = {}) {
+    return [
+        ...(Array.isArray(config.mainOwner)
+            ? config.mainOwner
+            : []),
+
+        ...(Array.isArray(global.config?.mainOwner)
+            ? global.config.mainOwner
+            : []),
+
+        process.env.MAIN_OWNER || "",
+        process.env.OWNER_NUMBER || ""
+    ].map(digits).filter(Boolean);
+}
+
+// Only use an explicitly supplied group JID.
+// Never mistake a caller JID for a group JID.
+function extractCallInfo(call) {
+    if (!call || typeof call !== "object") return null;
+
+    const group =
+        call.groupJid ||
+        call.chatId ||
+        call.group ||
+        null;
+
+    const eventFrom = call.from || null;
+
+    const caller =
+        call.participant ||
+        call.caller ||
+        call.peerJid ||
+        call.phoneNumber ||
+        (
+            eventFrom &&
+            !String(eventFrom).endsWith("@g.us")
+                ? eventFrom
+                : null
+        );
+
+    const callId = call.id || call.callId;
+
+    if (!group || !String(group).endsWith("@g.us")) {
+        return null;
+    }
+
+    if (!caller || String(caller).endsWith("@g.us")) {
+        return null;
+    }
+
+    // Baileys rejectCall requires the original event's id and from.
+    if (!callId || !eventFrom) return null;
+
+    return {
+        group: String(group),
+        caller: String(caller),
+        callId: String(callId),
+        callFrom: String(eventFrom)
+    };
+}
+
+async function rejectIncomingCall(sock, callId, callFrom) {
+    if (typeof sock.rejectCall !== "function") {
+        console.log(
+            "[GCANTICALL] rejectCall is unavailable on this socket."
+        );
+        return false;
+    }
+
+    try {
+        await sock.rejectCall(callId, callFrom);
+
+        console.log(
+            `[GCANTICALL] Rejected call from ${callFrom}`
+        );
+
+        return true;
+    } catch (error) {
+        console.error(
+            "[GCANTICALL REJECT FAILED]",
+            error.message
+        );
+
+        return false;
+    }
+}
+
+async function handleCall(sock, call) {
+    try {
+        // Process incoming offers only.
+        if (call?.status !== "offer") return;
+
+        const info = extractCallInfo(call);
+        if (!info) return;
+
+        const {
+            group,
+            caller,
+            callId,
+            callFrom
+        } = info;
+
+        const botId = digits(sock.user?.id);
+        if (!botId) return;
+
+        if (digits(caller) === botId) return;
+
+        const db = load(botId);
+
+        if (db[group]?.enabled !== true) return;
+
+        const uniqueCall = `${botId}:${group}:${callId}`;
+
+        if (processing.has(uniqueCall)) return;
+        processing.add(uniqueCall);
+
         try {
-          // Only handle new incoming / ringing calls - not ended
-          if (c.status && c.status !== "offer" && c.status !== "ringing" && c.status !== "offer_notice") {
-            console.log("[GCANTICALL] Ignore status:", c.status);
-            continue;
-          }
+            const groupInfo = await getGroupInfo(
+                sock,
+                group,
+                caller
+            );
 
-          const chat = c.chatId || c.groupJid || c.from;
-          const isGroupCall = c.isGroup === true || !!c.groupJid || String(c.chatId || "").endsWith("@g.us") || String(c.groupJid || "").endsWith("@g.us");
-          if (!isGroupCall) {
-            console.log("[GCANTICALL] Not group call, skip:", chat);
-            continue;
-          }
-          const groupJid = c.groupJid || c.chatId;
-          if (!groupJid || !String(groupJid).endsWith("@g.us")) continue;
-
-          const botId = digits(sock.user?.id);
-          const db = load(botId);
-          if (!db[groupJid]?.enabled) {
-            console.log("[GCANTICALL] OFF for group:", groupJid);
-            continue;
-          }
-
-          const callerJid = extractCaller(c);
-          if (!callerJid) { console.log("[GCANTICALL] No caller found:", JSON.stringify(c).slice(0, 300)); continue; }
-          const callerDigits = digits(callerJid);
-          if (!callerDigits || callerDigits === digits(sock.user?.id)) continue;
-
-          const { metadata, admins } = await getGroupInfo(sock, groupJid);
-          if (admins.has(callerDigits)) { console.log("[GCANTICALL] Admin call, allow:", callerDigits); continue; }
-          const ownerList = [...(global.config?.mainOwner || []), process.env.MAIN_OWNER || "", process.env.OWNER_NUMBER || ""].map(digits).filter(Boolean);
-          if (ownerList.includes(callerDigits)) continue;
-
-          // If admin is in call, don't cut - admin started it
-          if (Array.isArray(c.participants)) {
-            let adminInCall = false;
-            for (const p of c.participants) {
-              const pid = digits(typeof p === "string" ? p : (p?.id || p?.jid || ""));
-              if (pid && admins.has(pid)) adminInCall = true;
+            // Allow group administrators.
+            if (groupInfo.callerAdmin) {
+                console.log(
+                    "[GCANTICALL] Admin caller allowed:",
+                    caller
+                );
+                return;
             }
-            if (adminInCall) { console.log("[GCANTICALL] Admin in call, allow"); continue; }
-          }
 
-          console.log(`[GCANTICALL] Cutting call from ${callerDigits} in ${groupJid} - callId: ${c.id}`);
+            // Allow configured bot owners.
+            const ownerNumbers = getOwnerNumbers();
 
-          // 1. CUT FIRST - before warning
-          const cut = await cutCall(sock, c);
+            if (ownerNumbers.includes(digits(caller))) {
+                console.log(
+                    "[GCANTICALL] Owner caller allowed:",
+                    caller
+                );
+                return;
+            }
 
-          // 2. THEN WARN - with mention
-          const offenderP = metadata?.participants?.find(p => getParticipantIds(p).includes(callerDigits));
-          const offenderJid = offenderP?.id || (callerJid.includes("@") ? callerJid : callerDigits + "@s.whatsapp.net");
-          await sock.sendMessage(groupJid, {
-            text: cut
-              ? `🚫 @${callerDigits} your group call was CUT. Calling the group is not allowed.`
-              : `🚫 @${callerDigits} calling the group is not allowed.\n⚠️ Bot tried to cut call but WhatsApp blocked it. Admins, please remove/end call manually.`,
-            mentions: [offenderJid]
-          }).catch(() => {});
+            console.log(
+                `[GCANTICALL] Non-admin group call: ${caller} | ${group}`
+            );
 
-          // 3. Also warn caller privately (optional, helps them know)
-          try {
-            await sock.sendMessage(offenderJid, { text: `🚫 Your group call in ${metadata?.subject || "group"} was rejected. Group calls are not allowed for normal members.` });
-          } catch {}
+            const rejected = await rejectIncomingCall(
+                sock,
+                callId,
+                callFrom
+            );
 
-        } catch (e) { console.log(`[GCANTICALL] ${e.message}`); }
-      }
-    } catch {}
-  });
-  console.log(`✅ GCANTICALL ENGINE ATTACHED`);
+            if (rejected) {
+                await sock.sendMessage(group, {
+                    text:
+                        `🚫 @${digits(caller)} is not allowed to initiate group calls.\n\n` +
+                        `📵 Incoming call rejection requested by GC Anticall.`,
+                    mentions: [caller]
+                }).catch(error => {
+                    console.error(
+                        "[GCANTICALL MESSAGE ERROR]",
+                        error.message
+                    );
+                });
+            }
+        } finally {
+            processing.delete(uniqueCall);
+        }
+    } catch (error) {
+        console.error(
+            "[GCANTICALL ERROR]",
+            error.message
+        );
+    }
+}
+
+function attachEngine(sock) {
+    if (!sock?.ev || attached.has(sock)) return;
+
+    attached.add(sock);
+
+    sock.ev.on("call", async calls => {
+        const list = Array.isArray(calls) ? calls : [calls];
+
+        for (const call of list) {
+            await handleCall(sock, call);
+        }
+    });
+
+    console.log("[GCANTICALL] Engine attached.");
 }
 
 module.exports = {
-  name: "gcanticall",
-  aliases: ["anticallgc", "groupanticall", "nogccall"],
-  desc: "Anti group call - CUT non-admin group calls + warn",
-  category: "Group",
-  ownerOnly: false,
-  attachEngine,
-  onMessage: async (a, b) => { try { const sock = a?.sock || a; if (sock) attachEngine(sock); } catch {} },
+    name: "gcanticall",
+    aliases: [
+        "anticallgc",
+        "groupanticall",
+        "nogccall"
+    ],
+    desc: "Reject non-admin incoming group calls where supported",
+    category: "Group",
+    ownerOnly: false,
 
-  execute: async (a, b, c) => {
-    let sock, m, args, from, sender, isOwner, config, reply, number;
-    if (a && a.sock) ({ sock, m, args = [], from, sender, isOwner, config, reply, number } = a);
-    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.chat || m?.from; sender = ctx.sender || m?.sender; isOwner = ctx.isOwner || m?.isOwner; config = ctx.config; reply = ctx.reply || m?.reply; number = ctx.number; }
-    if (!reply) reply = async (txt) => await sock.sendMessage(from, { text: txt }, { quoted: m });
-    if (!config) config = { mainOwner: [] };
-    if (!number) number = digits(sock.user?.id);
-    attachEngine(sock);
+    attachEngine,
 
-    const chat = from;
-    if (!chat || !chat.endsWith("@g.us")) return reply("❌ This command works inside groups only.");
+    onMessage: async ({ sock }) => {
+        attachEngine(sock);
+    },
 
-    const info = await getGroupInfo(sock, chat);
-    const senderIds = new Set([digits(sender), digits(m?.sender), digits(m?.key?.participant)].filter(Boolean));
-    const isSenderAdmin = m?.isAdmin === true || [...senderIds].some(id => info.admins.has(id));
-    const mainOwners = [...(config.mainOwner || []), process.env.MAIN_OWNER || "", process.env.OWNER_NUMBER || ""].map(digits).filter(Boolean);
-    const isBotOwner = m?.key?.fromMe || isOwner || [...senderIds].some(d => mainOwners.includes(d));
-    if (!isSenderAdmin && !isBotOwner) return reply("⛔ Only group admins and bot owners can configure this.");
+    execute: async (a, b, c) => {
+        let sock;
+        let m;
+        let args;
+        let from;
+        let sender;
+        let isOwner;
+        let config;
+        let reply;
 
-    const botId = digits(number);
-    const db = load(botId);
-    if (!db[chat]) db[chat] = { enabled: false };
-    const action = (args[0] || "status").toLowerCase();
+        if (a && a.sock) {
+            ({
+                sock,
+                m,
+                args = [],
+                from,
+                sender,
+                isOwner,
+                config,
+                reply
+            } = a);
+        } else {
+            sock = a;
+            m = b;
 
-    if (action === "on") {
-      db[chat].enabled = true; save(botId, db);
-      return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃ 📵 *GC ANTICALL ON*\n┗━━━━━━━━━━━━━━━━━❍\n┃ ╼⟡ Non-admin group calls will be CUT + warned\n┃ ├╼⟡ Caller will get: "your group call was CUT"\n┃ ├╼⟡ Admins exempt ✅\n┃ ├╼⟡ Bot Admin: ${info.botAdmin ? "YES ✅" : "NO ❌"}\n┗━━━━━━━━━━━━━━━━━❍`);
+            const ctx = c || {};
+
+            args = ctx.args || [];
+            from = ctx.from || m?.key?.remoteJid;
+            sender = ctx.sender || m?.sender;
+            isOwner = ctx.isOwner;
+            config = ctx.config || {};
+            reply = ctx.reply;
+        }
+
+        if (!sock || !from) return;
+
+        if (!reply) {
+            reply = text =>
+                sock.sendMessage(
+                    from,
+                    { text },
+                    { quoted: m }
+                );
+        }
+
+        attachEngine(sock);
+
+        if (!String(from).endsWith("@g.us")) {
+            return reply(
+                "❌ Use this command inside a group."
+            );
+        }
+
+        let groupInfo;
+
+        try {
+            groupInfo = await getGroupInfo(
+                sock,
+                from,
+                sender
+            );
+        } catch (error) {
+            return reply(
+                `❌ Group information error: ${error.message}`
+            );
+        }
+
+        const senderNumbers = [
+            sender,
+            m?.sender,
+            m?.key?.participant
+        ].map(digits).filter(Boolean);
+
+        const senderAdmin = senderNumbers.some(number =>
+            groupInfo.metadata.participants.some(participant =>
+                isAdmin(participant) &&
+                participantIds(participant).some(
+                    id => digits(id) === number
+                )
+            )
+        );
+
+        const ownerNumbers = getOwnerNumbers(config);
+
+        const owner =
+            Boolean(isOwner) ||
+            Boolean(m?.key?.fromMe) ||
+            senderNumbers.some(number =>
+                ownerNumbers.includes(number)
+            );
+
+        if (!senderAdmin && !owner) {
+            return reply(
+                "⛔ Only group admins or the bot owner can configure GC Anticall."
+            );
+        }
+
+        const botId = digits(sock.user?.id);
+
+        if (!botId) {
+            return reply(
+                "❌ Bot identity is not ready. Try again after connection."
+            );
+        }
+
+        const db = load(botId);
+
+        const action = String(
+            args[0] || "status"
+        ).toLowerCase();
+
+        if (!db[from]) {
+            db[from] = { enabled: false };
+        }
+
+        if (action === "on") {
+            db[from].enabled = true;
+            save(botId, db);
+
+            return reply(
+                `📵 *GC ANTICALL ENABLED* ✅\n\n` +
+                `Non-admin group calls: REJECT\n` +
+                `Admin exemption: ON\n` +
+                `Bot admin: ${groupInfo.botAdmin ? "YES ✅" : "NO ❌"}\n\n` +
+                `Note: Rejection depends on the call event exposing the required group and caller information.`
+            );
+        }
+
+        if (action === "off") {
+            db[from].enabled = false;
+            save(botId, db);
+
+            return reply(
+                "❌ GC Anticall disabled for this group."
+            );
+        }
+
+        if (action === "status") {
+            return reply(
+                `📵 *GC ANTICALL STATUS*\n\n` +
+                `Protection: ${db[from].enabled ? "ON ✅" : "OFF ❌"}\n` +
+                `Bot admin: ${groupInfo.botAdmin ? "YES ✅" : "NO ❌"}\n` +
+                `Your admin status: ${senderAdmin ? "YES ✅" : "NO ❌"}\n\n` +
+                `*.gcanticall on*\n` +
+                `*.gcanticall off*\n` +
+                `*.gcanticall status*`
+            );
+        }
+
+        return reply(
+            "❌ Use .gcanticall on / off / status"
+        );
     }
-    if (action === "off") {
-      db[chat].enabled = false; save(botId, db);
-      return reply("❌ GC Anticall disabled. Group calls allowed for all.");
-    }
-    if (action === "status") {
-      const s = db[chat] || {};
-      return reply(`┏━━━━━━━━━━━━━━━━━❍\n┃ 📵 *GC ANTICALL*\n┗━━━━━━━━━━━━━━━━━❍\n┃ ╼⟡ Status: ${s.enabled ? "✅ ON" : "❌ OFF"}\n┃ ├╼⟡ Bot Admin: ${info.botAdmin ? "YES ✅" : "NO ❌"}\n┃ ├╼⟡ You Admin: ${isSenderAdmin ? "YES ✅" : "NO ❌"}\n┗━━━━━━━━━━━━━━━━━❍\n┃ ╼⟡ .gcanticall on\n┃ ├╼⟡ .gcanticall off\n┃ ├╼⟡ .gcanticall status\n┗━━━━━━━━━━━━━━━━━❍`);
-    }
-    return reply("❌ Use: .gcanticall on / off / status");
-  }
 };
