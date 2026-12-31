@@ -8,32 +8,6 @@
 const BOT_PFP = "https://i.postimg.cc/DzMnB7gc/file-000000006b4c821099c0cb9b93ea1c17.png";
 const MENU_IMAGE = BOT_PFP;
 
-module.exports = {
-  name: "menu2",
-  aliases: ["help3", "list3", "cmd3", "commands3", "m3"],
-  desc: "Show FACELESS command menu",
-  category: "Main",
-  ownerOnly: false,
-
-  execute: async (a, b, c) => {
-    let sock, m, args, from, reply;
-    if (a?.sock) {
-      ({ sock, m, args = [], from, reply } = a);
-    } else {
-      sock = a;
-      m = b;
-      const ctx = c || {};
-      args = ctx.args || [];
-      from = ctx.from || m?.key?.remoteJid;
-      reply = ctx.reply;
-    }
-    if (!reply) {
-      reply = async (t) => sock.sendMessage(from, { text: t }, { quoted: m });
-    }
-
-    const sub = String(args[0] || "").toLowerCase();
-    const p = ".";
-    
 function menuBox({ botName='FACELESS MD', owner='𓊈₊ ⃝𝐅ᴀᴄᴇʟᴇss 𓊉', prefix='.', version='1.0.0' } = {}) {
   const line = '╭━━━〔 ✦ ' + botName + ' ✦ 〕━━━╮';
   return [
@@ -63,11 +37,9 @@ function menuBox({ botName='FACELESS MD', owner='𓊈₊ ⃝𝐅ᴀᴄᴇʟᴇss
   ].join('\n');
 }
 
-// ONLY ONE CATEGORY BOX - this is what button shows
 function menuCategoryBox(category, prefix='.') {
   const cat = String(category || '').toLowerCase();
   const top = '╭━━━〔 ✦ FACELESS MD ✦ 〕━━━╮\n┃ 🟢 Status : Online\n╰━━━━━━━━━━━━━━━━━━━━━━╯\n\n';
-
   const boxes = {
     main: [
       '╭━━━〔 📂 MAIN MENU 〕━━━╮',
@@ -260,12 +232,10 @@ function menuCategoryBox(category, prefix='.') {
       '╰━━━━━━━━━━━━━━━━━━━━━━╯'
     ]
   };
-
   if (!boxes[cat]) return null;
   return top + boxes[cat].join('\n') + '\n\n> Tap BACK to go to main menu 👇\n> Powered by Faceless ♡';
 }
 
-// Full menu - with buttons
 function fullMenuText(prefix='.') {
   return menuBox({ prefix }) + '\n\n' + [
     '╭━━━〔 📂 MAIN MENU 〕━━━╮',
@@ -295,8 +265,6 @@ function fullMenuText(prefix='.') {
 
 async function sendMenu(sock, m, prefix='.', category='') {
   const jid = m.key.remoteJid;
-
-  // If category is given -> show ONLY that category
   if (category) {
     const only = menuCategoryBox(category, prefix);
     if (only) {
@@ -305,20 +273,12 @@ async function sendMenu(sock, m, prefix='.', category='') {
         { buttonId: prefix + 'menu ' + category, buttonText: { displayText: '🔄 REFRESH' }, type: 1 },
       ];
       try {
-        return await sock.sendMessage(jid, {
-          text: only,
-          footer: '✦ FACELESS MD ✦',
-          buttons: backButtons,
-          headerType: 1,
-          viewOnce: true
-        }, { quoted: m });
+        return await sock.sendMessage(jid, { text: only, footer: '✦ FACELESS MD ✦', buttons: backButtons, headerType: 1, viewOnce: true }, { quoted: m });
       } catch {
         return sock.sendMessage(jid, { text: only }, { quoted: m });
       }
     }
   }
-
-  // No category -> full menu with buttons
   const text = fullMenuText(prefix);
   const buttons = [
     { buttonId: prefix + 'menu main', buttonText: { displayText: '📂 MAIN MENU' }, type: 1 },
@@ -328,21 +288,41 @@ async function sendMenu(sock, m, prefix='.', category='') {
     { buttonId: prefix + 'menu game', buttonText: { displayText: '🎮 GAME' }, type: 1 },
     { buttonId: prefix + 'menu tools', buttonText: { displayText: '🛠️ TOOLS' }, type: 1 },
   ];
-
   try {
-    return await sock.sendMessage(jid, {
-      text: text,
-      footer: '✦ FACELESS MD ✦',
-      buttons: buttons,
-      headerType: 1,
-      viewOnce: true
-    }, { quoted: m });
+    return await sock.sendMessage(jid, { text: text, footer: '✦ FACELESS MD ✦', buttons: buttons, headerType: 1, viewOnce: true }, { quoted: m });
   } catch (e) {
     return sock.sendMessage(jid, { text }, { quoted: m });
   }
 }
 
-// Example switch case - IMPORTANT, use this:
-// case 'menu': case 'help': await sendMenu(sock, m, prefix, args[0]); break;
-
-module.exports = { menuBox, menuCategoryBox, sendMenu };
+// ONLY ONE module.exports - keeps command + helpers together
+module.exports = {
+  name: "boxmenu",
+  aliases: ["help3", "list3", "cmd3", "commands3", "m3"],
+  desc: "Show FACELESS command menu",
+  category: "Main",
+  ownerOnly: false,
+  menuBox,
+  menuCategoryBox,
+  sendMenu,
+  execute: async (a, b, c) => {
+    let sock, m, args, from, reply;
+    if (a?.sock) {
+      ({ sock, m, args = [], from, reply } = a);
+    } else {
+      sock = a;
+      m = b;
+      const ctx = c || {};
+      args = ctx.args || [];
+      from = ctx.from || m?.key?.remoteJid;
+      reply = ctx.reply;
+    }
+    if (!reply) {
+      reply = async (t) => sock.sendMessage(from, { text: t }, { quoted: m });
+    }
+    const sub = String(args[0] || "").toLowerCase();
+    const p = ".";
+    // FIX: This line was missing - execute never sent anything before
+    await sendMenu(sock, m, p, sub);
+  },
+};
