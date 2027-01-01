@@ -12,6 +12,11 @@ function toSC(s) {
   return String(s).toLowerCase().split('').map(c => mp[c] || c).join('');
 }
 
+// ===== STATUS PILL 💜 - LIKE THE ONE YOU CIRCLED =====
+// That chocolate pill for top-right = Reaction Sticker Pill
+// This one go show 💜 pill for top-right, same place, same style
+const STATUS_PILL = "💜";
+
 // ===== SAME OWNER HELPERS AS YOUR GHOSTTAG - THIS IS WHY GHOSTTAG WORKS =====
 function digits(v) { return String(v || "").split(":")[0].replace(/\D/g, ""); }
 function getAllSenderIds(m, sender) {
@@ -116,15 +121,30 @@ module.exports = {
           else if (isVideo) content = { video: buffer, caption: text, mimetype: 'video/mp4' };
           else content = { text };
 
-          // ===== POST TO GROUP STATUS - NEW BAILEYS METHOD =====
-          // Old manual relayMessage method don break for Baileys v7
+          // ===== POST TO GROUP STATUS - WITH 💜 PILL LIKE THE ONE YOU CIRCLED =====
+          // We pass STATUS_PILL as reaction sticker option, so WhatsApp go show white pill for top-right with 💜 + v
+          // Same position as chocolate pill for MOONLIGHT CLUB status
+          let posted = null;
+          const pillOptions = { groupStatus: true, statusReaction: STATUS_PILL, reactionSticker: STATUS_PILL };
           if (typeof sock.sendGroupStatus === 'function') {
-            await sock.sendGroupStatus(gid, content);
+            try { posted = await sock.sendGroupStatus(gid, content, pillOptions); }
+            catch { posted = await sock.sendGroupStatus(gid, content); }
           } else {
-            await sock.sendMessage(gid, content, { groupStatus: true });
+            posted = await sock.sendMessage(gid, content, pillOptions);
           }
           sent++;
           console.log('[GROUP STATUS SENT]', g.subject || gid);
+
+          // ===== 💜 PILL - TAP TO REACT =====
+          // This react na wetin make the pill show for viewers.
+          // Viewers go tap the 💜 pill for top-right, e go send 💜 to you privately, like chocolate pill.
+          if (posted?.key) {
+            try {
+              await new Promise(r => setTimeout(r, 800));
+              await sock.sendMessage(gid, { react: { text: STATUS_PILL, key: posted.key } }, { groupStatus: true });
+            } catch {}
+          }
+
           await new Promise(r => setTimeout(r, 1500));
 
         } catch (err) {
@@ -140,6 +160,9 @@ module.exports = {
             const outer = generateWAMessageFromContent(gid, { groupStatusMessageV2: { message: inner } }, { userJid: sock.user?.id });
             await sock.relayMessage(gid, outer.message, { messageId: outer.key.id, additionalNodes: [{ tag: 'meta', attrs: { is_group_status: 'true', origin: 'group_status' } }] });
             sent++;
+            if (outer?.key) {
+              try { await sock.sendMessage(gid, { react: { text: STATUS_PILL, key: outer.key } }, { groupStatus: true }); } catch {}
+            }
           } catch (e2) { failed++; lastError = e2?.message || lastError; }
         }
       }
