@@ -6,17 +6,16 @@
 // ║  ONLY PROPOSED PERSON CAN CLICK     ║
 // ║  + SHARED WITH DIVORCE.JS           ║
 // ╚══════════════════════════════════════╝
+// FIXED: Old buttons:[] no dey show again for WhatsApp.
+// New: nativeFlowMessage quick_reply = REAL clickable buttons below.
 
-const BOT_PFP = "https://i.postimg.cc/DzMnB7gc/file-000000006b4c821099c0cb9b93ea1c17.png";
 const MARRY_PFP = "https://i.postimg.cc/DzMnB7gc/file-000000006b4c821099c0cb9b93ea1c17.png";
-const MENU_IMAGE = MARRY_PFP;
 
-// FIXED - SHARED WITH DIVORCE.JS
 global.marriedCouples = global.marriedCouples || {};
 global.divorceRequests = global.divorceRequests || {};
 global.marryProposals = global.marryProposals || {};
-const proposals = global.marryProposals; // { groupJid: { from, to, at } }
-const married = global.marriedCouples; // { groupJid: { "from|to": true } }
+const proposals = global.marryProposals;
+const married = global.marriedCouples;
 
 const marryLines = [
   "Will you marry me? I want to spend forever with you.",
@@ -31,49 +30,113 @@ const marryLines = [
   "I am not just shooting my shot, I am proposing. Marry me?",
 ];
 
+// ===== FIX: GET BUTTON CLICK - NEW + OLD FORMAT =====
+function getButtonId(m) {
+  const msg = m?.message || {};
+  // Unwrap viewOnce / ephemeral
+  let cur = msg;
+  for (let i = 0; i < 5; i++) {
+    if (cur?.viewOnceMessage?.message) cur = cur.viewOnceMessage.message;
+    else if (cur?.viewOnceMessageV2?.message) cur = cur.viewOnceMessageV2.message;
+    else if (cur?.ephemeralMessage?.message) cur = cur.ephemeralMessage.message;
+    else break;
+  }
+  // 1. NEW Baileys v7 - interactiveResponseMessage (real button click)
+  if (cur?.interactiveResponseMessage?.body?.paramsJson) {
+    try {
+      const j = JSON.parse(cur.interactiveResponseMessage.body.paramsJson);
+      if (j?.id) return j.id;
+      if (j?.display_text) return j.display_text;
+    } catch {}
+  }
+  if (cur?.interactiveResponseMessage?.body?.text) return cur.interactiveResponseMessage.body.text;
+  // 2. OLD - buttonsResponseMessage
+  if (cur?.buttonsResponseMessage?.selectedButtonId) return cur.buttonsResponseMessage.selectedButtonId;
+  // 3. List
+  if (cur?.listResponseMessage?.singleSelectReply?.selectedRowId) return cur.listResponseMessage.singleSelectReply.selectedRowId;
+  // 4. Template
+  if (cur?.templateButtonReplyMessage?.selectedId) return cur.templateButtonReplyMessage.selectedId;
+  return "";
+}
+
+async function sendMarryProposal(sock, from, m, senderJid, senderName, targetJid, targetName, line) {
+  const caption = `╭─〔 MARRY 💍 〕─⬢\n┊ ${senderName} 💍 ${targetName}\n┊\n┊ ${senderName} is proposing to ${targetName}\n┊\n┊ ${line}\n┊\n┊ ${targetName} click below:\n┊ Only you can Accept or Reject\n╰────────────────────⬢`;
+
+  // ===== REAL BUTTONS - nativeFlowMessage quick_reply =====
+  // This na the ONLY button format WhatsApp dey show now.
+  const { generateWAMessageFromContent, proto } = require("@whiskeysockets/baileys");
+
+  const interactiveMsg = {
+    viewOnceMessage: {
+      message: {
+        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+        interactiveMessage: proto.Message.InteractiveMessage.create({
+          body: proto.Message.InteractiveMessage.Body.create({ text: caption }),
+          footer: proto.Message.InteractiveMessage.Footer.create({ text: "FACELESS MD - MARRY" }),
+          header: proto.Message.InteractiveMessage.Header.create({
+            title: "💍 MARRY PROPOSAL",
+            subtitle: "",
+            hasMediaAttachment: false,
+          }),
+          nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({
+            buttons: [
+              {
+                name: "quick_reply",
+                buttonParamsJson: JSON.stringify({ display_text: "✅ ACCEPT", id: `marry_yes_${targetJid}` })
+              },
+              {
+                name: "quick_reply",
+                buttonParamsJson: JSON.stringify({ display_text: "❌ REJECT", id: `marry_no_${targetJid}` })
+              },
+            ],
+          }),
+          contextInfo: {
+            mentionedJid: [senderJid, targetJid],
+            forwardingScore: 0,
+            isForwarded: false,
+          }
+        })
+      }
+    }
+  };
+
+  const waMsg = generateWAMessageFromContent(from, interactiveMsg, { userJid: sock.user?.id, quoted: m });
+  await sock.relayMessage(from, waMsg.message, { messageId: waMsg.key.id });
+  return waMsg;
+}
+
 module.exports = {
   name: "marry",
   aliases: ["marry", "propose", "wedding", "yes", "no"],
   desc: "Marry with Accept/Reject buttons - only target can click",
   category: "Fun",
   ownerOnly: false,
-
   execute: async (a, b, c) => {
     let sock, m, args, from, reply;
-    if (a?.sock) {
-      ({ sock, m, args = [], from, reply } = a);
-    } else {
-      sock = a; m = b;
-      const ctx = c || {};
-      args = ctx.args || [];
-      from = ctx.from || m?.key?.remoteJid;
-      reply = ctx.reply;
-    }
+    if (a?.sock) ({ sock, m, args = [], from, reply } = a);
+    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.key?.remoteJid; reply = ctx.reply; }
     if (!reply) reply = async (t) => sock.sendMessage(from, { text: t }, { quoted: m });
 
     const chatId = from;
-    const senderJid = m?.key?.participant || m?.key?.remoteJid || from;
+    const senderJid = m?.key?.participant || m?.sender || m?.key?.remoteJid || from;
     const senderName = `@${String(senderJid).split('@')[0]}`;
 
-    // ---------- BUTTON CLICK HANDLER ----------
-    const btnId = m?.message?.buttonsResponseMessage?.selectedButtonId
-      || m?.message?.listResponseMessage?.singleSelectReply?.selectedRowId
-      || m?.message?.templateButtonReplyMessage?.selectedId
-      || "";
+    // ---------- BUTTON CLICK HANDLER - FIXED ----------
+    const btnId = getButtonId(m);
     const rawText = (m?.message?.conversation || m?.message?.extendedTextMessage?.text || "").toLowerCase().trim();
     const cmd = rawText.split(" ")[0].replace(".", "");
 
-    let isAccept = btnId.startsWith("marry_yes_") || cmd === "yes";
-    let isReject = btnId.startsWith("marry_no_") || cmd === "no";
+    let isAccept = btnId.startsWith("marry_yes_") || btnId.includes("ACCEPT") || cmd === "yes";
+    let isReject = btnId.startsWith("marry_no_") || btnId.includes("REJECT") || cmd === "no";
 
     if (isAccept || isReject) {
       const p = proposals[chatId];
-      if (!p) {
-        return reply(`╭─〔 MARRY 〕─⬢\n┊ No active proposal in this group.\n╰────────────────────⬢`);
-      }
+      if (!p) return reply(`╭─〔 MARRY 〕─⬢\n┊ No active proposal in this group.\n╰────────────────────⬢`);
 
       // 🔒 ONLY THE PROPOSED PERSON CAN ACCEPT / REJECT
-      if (senderJid !== p.to) {
+      // FIX: Compare with digits, LID safe - else LID person go fail check
+      const norm = (j) => String(j || "").split(":")[0].replace(/\D/g, "");
+      if (norm(senderJid) !== norm(p.to)) {
         return sock.sendMessage(from, {
           text: `╭─〔 MARRY 〕─⬢\n┊ ❌ @${senderJid.split('@')[0]} you cannot click this!\n┊ This proposal is only for @${p.to.split('@')[0]}\n┊ Only she/he can Accept or Reject.\n╰────────────────────⬢`,
           mentions: [senderJid, p.to]
@@ -116,9 +179,7 @@ module.exports = {
       }, { quoted: m });
     }
 
-    if (targetJid === senderJid) {
-      return reply(`╭─〔 MARRY 〕─⬢\n┊ You can't marry yourself 😅\n╰────────────────────⬢`);
-    }
+    if (targetJid === senderJid) return reply(`╭─〔 MARRY 〕─⬢\n┊ You can't marry yourself 😅\n╰────────────────────⬢`);
 
     if (married[chatId]?.[`${senderJid}|${targetJid}`] || married[chatId]?.[`${targetJid}|${senderJid}`]) {
       return reply(`╭─〔 MARRY 〕─⬢\n┊ You two are already married! 💍\n╰────────────────────⬢`);
@@ -128,17 +189,7 @@ module.exports = {
     const line = marryLines[Math.floor(Math.random() * marryLines.length)];
     proposals[chatId] = { from: senderJid, to: targetJid, at: Date.now() };
 
-    // ---------- BOX MENU - BUTTONS ----------
-    return sock.sendMessage(from, {
-      image: { url: MARRY_PFP },
-      caption: `╭─〔 MARRY 💍 〕─⬢\n┊ ${senderName} 💍 ${targetName}\n┊\n┊ ${senderName} is proposing to ${targetName}\n┊\n┊ ${line}\n┊\n┊ ${targetName} click below:\n┊ Only you can Accept or Reject\n╰────────────────────⬢`,
-      footer: "FACELESS MD - MARRY",
-      buttons: [
-        { buttonId: `marry_yes_${targetJid}`, buttonText: { displayText: "✅ ACCEPT" } },
-        { buttonId: `marry_no_${targetJid}`, buttonText: { displayText: "❌ REJECT" } },
-      ],
-      headerType: 4,
-      mentions: [senderJid, targetJid]
-    }, { quoted: m });
+    // ---------- SEND REAL BUTTONS ----------
+    return await sendMarryProposal(sock, from, m, senderJid, senderName, targetJid, targetName, line);
   }
 };
