@@ -44,7 +44,7 @@ async function getAdmins(sock, chat) {
 module.exports = {
   name: "linktag",
   aliases: ["ltag", "grouplinktag"],
-  desc: "Linktag - Group Link + Preview + Ghosttag Invisible 50 Tag + 🎉",
+  desc: "Linktag - 1 Post Only - Link + 50 Invisible Hidetag Under It + 🎉",
   category: "Group",
   ownerOnly: true,
   execute: async (a, b, c) => {
@@ -57,7 +57,7 @@ module.exports = {
     const chat = from;
     if (!chat || !chat.endsWith("@g.us")) return reply("❌ This command works inside groups only.");
 
-    // ===== SAME ADMIN CHECK AS YOUR GHOSTTAG =====
+    // ===== ADMIN CHECK - SAME AS GHOSTTAG =====
     const { admins, metadata } = await getAdmins(sock, chat);
     const senderIds = getAllSenderIds(m, sender);
     let isSenderAdmin = false;
@@ -82,7 +82,7 @@ module.exports = {
     let customMsg = input.replace(groupLink, "").trim();
     if (!customMsg) customMsg = "Join my group";
 
-    // ===== SAME MENTIONS LOGIC AS YOUR GHOSTTAG - REAL JID, LID SAFE, BOT EXCLUDED =====
+    // ===== MEMBERS - REAL JID, LID SAFE, BOT EXCLUDED =====
     const botIds = new Set([digits(sock.user?.id), digits(sock.user?.lid)]);
     if (sock.user?.id) botIds.add(String(sock.user.id).split(":")[0].split("@")[0]);
     const allMembers = [];
@@ -94,29 +94,29 @@ module.exports = {
     }
     if (!allMembers.length) return reply("❌ No members to tag.");
 
-    // ===== GHOSTTAG INVISIBLE CHARACTER - EXACT SAME AS YOUR GHOSTTAG =====
+    // ===== FIX: ONLY FIRST 50 - IN SAME POST, NO CHUNKS, NO SECOND MESSAGE =====
+    const first50 = allMembers.slice(0, 50);
+
+    // ===== HIDETAG INVISIBLE - UNDER THE LINK =====
+    // ZW = ghosttag invisible char - no @, no names go show
     const ZW = "\u200b\u2060\u200b";
-    // First message: Custom + Link + Ghost Invisible
-    // No @, no names will display - only ghost chars
-    const ghostLinkText = `${customMsg}\n\n${groupLink}\n${ZW}`;
+    // Read More break - push hidetag under "Read More" so e dey hidden under link
+    const readMore = "\n\u200B".repeat(400);
+    // 50 invisible chars - one for each hidetag, all hidden under Read More
+    const hideBlock = ZW.repeat(50);
 
-    // ===== 50 INVISIBLE TAGS =====
-    const CHUNK = 50;
-    const chunks = [];
-    for (let i = 0; i < allMembers.length; i += CHUNK) chunks.push(allMembers.slice(i, i + CHUNK));
-    // Linktag rule: Only first 50 get tagged on the link message, rest get ghost-only
-    // If you want ALL members tagged, it will send in 50-50 chunks like ghosttag
+    // ===== ONE POST ONLY =====
+    // Top: Custom + Link (with PFP preview)
+    // Under: Read More + 50 invisible hidetag (everyone for that 50 go get ping)
+    const finalText = `${customMsg}\n\n${groupLink}${readMore}\n${hideBlock}`;
 
-    // Delay for PFP preview - WhatsApp needs 2.5s to fetch link preview
+    // Delay for PFP preview
     await new Promise(r => setTimeout(r, 2500));
 
-    for (let i = 0; i < chunks.length; i++) {
-      const textToSend = i === 0 ? ghostLinkText : ZW;
-      await sock.sendMessage(chat, { text: textToSend, mentions: chunks[i] }, { quoted: i === 0 ? m : undefined });
-      if (i < chunks.length - 1) await new Promise(r => setTimeout(r, 600));
-    }
+    // ===== SEND ONLY ONCE - NO RESEND LINK, NO SEPARATE GHOSTTAG =====
+    await sock.sendMessage(chat, { text: finalText, mentions: first50 }, { quoted: m });
 
-    // ===== 🎉 REACTION - AS YOU ASKED =====
+    // ===== 🎉 REACTION =====
     try { await sock.sendMessage(chat, { react: { text: "🎉", key: m.key } }); } catch {}
   }
 };
