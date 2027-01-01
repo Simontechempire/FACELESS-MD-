@@ -5,17 +5,88 @@
 // ║  REAL BUTTON CONFIRM / CANCEL       ║
 // ║ ONLY MARRIED PARTNER CAN CLICK      ║
 // ╚══════════════════════════════════════╝
+// FIXED: Old buttons:[] no dey show again for WhatsApp.
+// New: nativeFlowMessage quick_reply = REAL clickable buttons below.
 
-const BOT_PFP = "https://i.postimg.cc/DzMnB7gc/file-000000006b4c821099c0cb9b93ea1c17.png";
 const DIVORCE_PFP = "https://i.postimg.cc/DzMnB7gc/file-000000006b4c821099c0cb9b93ea1c17.png";
-const MENU_IMAGE = DIVORCE_PFP;
 
-// Use global so marry.js + divorce.js share same married couples
-// In marry.js change: const married = {} -> global.marriedCouples = global.marriedCouples || {}
 global.marriedCouples = global.marriedCouples || {};
 global.divorceRequests = global.divorceRequests || {};
 const married = global.marriedCouples;
 const divorceRequests = global.divorceRequests;
+
+// ===== FIX: GET BUTTON CLICK - NEW + OLD FORMAT =====
+function getButtonId(m) {
+  const msg = m?.message || {};
+  let cur = msg;
+  for (let i = 0; i < 5; i++) {
+    if (cur?.viewOnceMessage?.message) cur = cur.viewOnceMessage.message;
+    else if (cur?.viewOnceMessageV2?.message) cur = cur.viewOnceMessageV2.message;
+    else if (cur?.ephemeralMessage?.message) cur = cur.ephemeralMessage.message;
+    else break;
+  }
+  // 1. NEW Baileys v7 - interactiveResponseMessage (real button click)
+  if (cur?.interactiveResponseMessage?.body?.paramsJson) {
+    try {
+      const j = JSON.parse(cur.interactiveResponseMessage.body.paramsJson);
+      if (j?.id) return j.id;
+      if (j?.display_text) return j.display_text;
+    } catch {}
+  }
+  if (cur?.interactiveResponseMessage?.body?.text) return cur.interactiveResponseMessage.body.text;
+  // 2. OLD
+  if (cur?.buttonsResponseMessage?.selectedButtonId) return cur.buttonsResponseMessage.selectedButtonId;
+  if (cur?.listResponseMessage?.singleSelectReply?.selectedRowId) return cur.listResponseMessage.singleSelectReply.selectedRowId;
+  if (cur?.templateButtonReplyMessage?.selectedId) return cur.templateButtonReplyMessage.selectedId;
+  return "";
+}
+
+function norm(j) { return String(j || "").split(":")[0].replace(/\D/g, ""); }
+
+async function sendDivorceProposal(sock, from, m, senderJid, senderName, partnerJid, partnerName) {
+  const caption = `╭─〔 DIVORCE 💔 〕─⬢\n┊ ${senderName} wants to divorce ${partnerName}\n┊\n┊ ${partnerName} click below:\n┊ Only you can Confirm or Cancel\n╰────────────────────⬢`;
+
+  // ===== REAL BUTTONS - nativeFlowMessage quick_reply =====
+  const { generateWAMessageFromContent, proto } = require("@whiskeysockets/baileys");
+
+  const interactiveMsg = {
+    viewOnceMessage: {
+      message: {
+        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+        interactiveMessage: proto.Message.InteractiveMessage.create({
+          body: proto.Message.InteractiveMessage.Body.create({ text: caption }),
+          footer: proto.Message.InteractiveMessage.Footer.create({ text: "FACELESS MD - DIVORCE" }),
+          header: proto.Message.InteractiveMessage.Header.create({
+            title: "💔 DIVORCE REQUEST",
+            subtitle: "",
+            hasMediaAttachment: false,
+          }),
+          nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({
+            buttons: [
+              {
+                name: "quick_reply",
+                buttonParamsJson: JSON.stringify({ display_text: "✅ CONFIRM DIVORCE", id: `divorce_yes_${partnerJid}` })
+              },
+              {
+                name: "quick_reply",
+                buttonParamsJson: JSON.stringify({ display_text: "❌ CANCEL", id: `divorce_no_${partnerJid}` })
+              },
+            ],
+          }),
+          contextInfo: {
+            mentionedJid: [senderJid, partnerJid],
+            forwardingScore: 0,
+            isForwarded: false,
+          }
+        })
+      }
+    }
+  };
+
+  const waMsg = generateWAMessageFromContent(from, interactiveMsg, { userJid: sock.user?.id, quoted: m });
+  await sock.relayMessage(from, waMsg.message, { messageId: waMsg.key.id });
+  return waMsg;
+}
 
 module.exports = {
   name: "divorce",
@@ -23,43 +94,30 @@ module.exports = {
   desc: "Divorce your partner - only partner can confirm",
   category: "Fun",
   ownerOnly: false,
-
   execute: async (a, b, c) => {
     let sock, m, args, from, reply;
-    if (a?.sock) {
-      ({ sock, m, args = [], from, reply } = a);
-    } else {
-      sock = a; m = b;
-      const ctx = c || {};
-      args = ctx.args || [];
-      from = ctx.from || m?.key?.remoteJid;
-      reply = ctx.reply;
-    }
+    if (a?.sock) ({ sock, m, args = [], from, reply } = a);
+    else { sock = a; m = b; const ctx = c || {}; args = ctx.args || []; from = ctx.from || m?.key?.remoteJid; reply = ctx.reply; }
     if (!reply) reply = async (t) => sock.sendMessage(from, { text: t }, { quoted: m });
 
     const chatId = from;
-    const senderJid = m?.key?.participant || m?.key?.remoteJid || from;
+    const senderJid = m?.key?.participant || m?.sender || m?.key?.remoteJid || from;
     const senderName = `@${String(senderJid).split('@')[0]}`;
 
-    // ---------- BUTTON CLICK HANDLER ----------
-    const btnId = m?.message?.buttonsResponseMessage?.selectedButtonId
-      || m?.message?.listResponseMessage?.singleSelectReply?.selectedRowId
-      || m?.message?.templateButtonReplyMessage?.selectedId
-      || "";
+    // ---------- BUTTON CLICK HANDLER - FIXED ----------
+    const btnId = getButtonId(m);
     const rawText = (m?.message?.conversation || m?.message?.extendedTextMessage?.text || "").toLowerCase().trim();
     const cmd = rawText.split(" ")[0].replace(".", "");
 
-    let isConfirm = btnId.startsWith("divorce_yes_") || cmd === "yesdivorce";
-    let isCancel = btnId.startsWith("divorce_no_") || cmd === "nodivorce";
+    let isConfirm = btnId.startsWith("divorce_yes_") || btnId.includes("CONFIRM") || cmd === "yesdivorce";
+    let isCancel = btnId.startsWith("divorce_no_") || btnId.includes("CANCEL") || cmd === "nodivorce";
 
     if (isConfirm || isCancel) {
       const req = divorceRequests[chatId];
-      if (!req) {
-        return reply(`╭─〔 DIVORCE 〕─⬢\n┊ No active divorce request.\n╰────────────────────⬢`);
-      }
+      if (!req) return reply(`╭─〔 DIVORCE 〕─⬢\n┊ No active divorce request.\n╰────────────────────⬢`);
 
-      // 🔒 ONLY THE PARTNER CAN CONFIRM / CANCEL
-      if (senderJid !== req.to) {
+      // 🔒 ONLY THE PARTNER CAN CONFIRM / CANCEL - LID SAFE
+      if (norm(senderJid) !== norm(req.to)) {
         return sock.sendMessage(from, {
           text: `╭─〔 DIVORCE 〕─⬢\n┊ ❌ @${senderJid.split('@')[0]} you cannot click this!\n┊ This divorce is only for @${req.to.split('@')[0]}\n┊ Only she/he can Confirm or Cancel.\n╰────────────────────⬢`,
           mentions: [senderJid, req.to]
@@ -68,7 +126,6 @@ module.exports = {
 
       const partner = `@${req.from.split('@')[0]}`;
       if (isConfirm) {
-        // Remove marriage both ways
         if (married[chatId]) {
           delete married[chatId][`${req.from}|${req.to}`];
           delete married[chatId][`${req.to}|${req.from}`];
@@ -91,18 +148,15 @@ module.exports = {
     }
 
     // ---------- .divorce - Find partner ----------
-    // Find who sender is married to in this group
     let partnerJid = null;
-    // 1. Mentioned / Replied
     const mentioned = m?.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
     if (mentioned.length > 0) partnerJid = mentioned[0];
     else if (m?.message?.extendedTextMessage?.contextInfo?.participant) partnerJid = m.message.extendedTextMessage.contextInfo.participant;
-    // 2. Auto-find from married list
     else if (married[chatId]) {
       for (const key of Object.keys(married[chatId])) {
         const [a1, b1] = key.split("|");
-        if (a1 === senderJid) partnerJid = b1;
-        if (b1 === senderJid) partnerJid = a1;
+        if (norm(a1) === norm(senderJid)) partnerJid = b1;
+        if (norm(b1) === norm(senderJid)) partnerJid = a1;
       }
     }
 
@@ -113,29 +167,22 @@ module.exports = {
       }, { quoted: m });
     }
 
-    if (partnerJid === senderJid) {
-      return reply(`╭─〔 DIVORCE 〕─⬢\n┊ You can't divorce yourself 😅\n╰────────────────────⬢`);
-    }
+    if (norm(partnerJid) === norm(senderJid)) return reply(`╭─〔 DIVORCE 〕─⬢\n┊ You can't divorce yourself 😅\n╰────────────────────⬢`);
 
-    // Check they are actually married
-    const isMarried = married[chatId]?.[`${senderJid}|${partnerJid}`] || married[chatId]?.[`${partnerJid}|${senderJid}`];
-    if (!isMarried) {
-      return reply(`╭─〔 DIVORCE 〕─⬢\n┊ You are not married to @${partnerJid.split('@')[0]}\n╰────────────────────⬢`);
+    // Check they are actually married - LID safe
+    let isMarried = false;
+    if (married[chatId]) {
+      for (const key of Object.keys(married[chatId])) {
+        const [a1, b1] = key.split("|");
+        if ((norm(a1) === norm(senderJid) && norm(b1) === norm(partnerJid)) || (norm(a1) === norm(partnerJid) && norm(b1) === norm(senderJid))) isMarried = true;
+      }
     }
+    if (!isMarried) return reply(`╭─〔 DIVORCE 〕─⬢\n┊ You are not married to @${partnerJid.split('@')[0]}\n╰────────────────────⬢`);
 
     const partnerName = `@${partnerJid.split('@')[0]}`;
     divorceRequests[chatId] = { from: senderJid, to: partnerJid, at: Date.now() };
 
-    return sock.sendMessage(from, {
-      image: { url: DIVORCE_PFP },
-      caption: `╭─〔 DIVORCE 💔 〕─⬢\n┊ ${senderName} wants to divorce ${partnerName}\n┊\n┊ ${partnerName} click below:\n┊ Only you can Confirm or Cancel\n╰────────────────────⬢`,
-      footer: "FACELESS MD - DIVORCE",
-      buttons: [
-        { buttonId: `divorce_yes_${partnerJid}`, buttonText: { displayText: "✅ CONFIRM DIVORCE" } },
-        { buttonId: `divorce_no_${partnerJid}`, buttonText: { displayText: "❌ CANCEL" } },
-      ],
-      headerType: 4,
-      mentions: [senderJid, partnerJid]
-    }, { quoted: m });
+    // ---------- SEND REAL BUTTONS ----------
+    return await sendDivorceProposal(sock, from, m, senderJid, senderName, partnerJid, partnerName);
   }
 };
