@@ -1,29 +1,22 @@
 "use strict";
-// ============================================================
-// Commands/play2.js - FACELESS X MD - PLAY2 MUSIC
-// SAME METHOD AS play.js - Piped -> SoundCloud -> yt-dlp LAST
-// NO DEEZER - NO PREVIEW - FULL AUDIO ONLY
-// <400KB = rejected as preview/truncated
-// ============================================================
+// Commands/play2.js - FACELESS X MD - PLAY2 MUSIC V2 - STABLE, NO DOWNLOAD
+// .play2 Asake - Why Love
+// Sends: Details + Thumbnail + Official YouTube Link (plays full song)
+// FIX: Old Piped / SoundCloud / yt-dlp don die on Render, always fail.
 
 const axios = require("axios");
-const fs = require("fs");
-const path = require("path");
-const os = require("os");
-const ytdlp = require("yt-dlp-exec");
 const yts = require("yt-search");
 
-const MAX_SIZE = 80 * 1024 * 1024;
-const MIN_FULL_AUDIO = 400 * 1024;
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36";
 const HEADERS = { "User-Agent": UA };
 
-function safeTitle(v) { return String(v || "faceless-audio").replace(/[\\/:*?"<>|]/g, "").replace(/\s+/g, " ").trim().slice(0, 70) || "faceless-audio"; }
-function duration(s) { if (!Number.isFinite(Number(s))) return "UNKNOWN"; const n = Math.floor(Number(s)); const h = Math.floor(n / 3600); const m = Math.floor((n % 3600) / 60); const sec = n % 60; return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`; }
-function getMime(ext) {
-  const e = String(ext || "m4a").toLowerCase();
-  const t = { mp3: "audio/mpeg", m4a: "audio/mp4", mp4: "audio/mp4", webm: "audio/webm", opus: "audio/ogg; codecs=opus", ogg: "audio/ogg", aac: "audio/aac", flac: "audio/flac", wav: "audio/wav" };
-  return t[e] || "audio/mp4";
+function duration(s) {
+  if (!Number.isFinite(Number(s))) return "UNKNOWN";
+  const n = Math.floor(Number(s));
+  const h = Math.floor(n / 3600);
+  const m = Math.floor((n % 3600) / 60);
+  const sec = n % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
 }
 
 async function ytSearch(query) {
@@ -41,77 +34,6 @@ async function ytSearch(query) {
   };
 }
 
-const PIPED = ["https://piped.video", "https://pipedapi.kavin.rocks", "https://pipedapi-libre.kavin.rocks", "https://pipedapi.adminforge.de", "https://pipedapi.leptons.xyz"];
-async function downloadPiped(videoId) {
-  for (const base of PIPED) {
-    try {
-      const r = await axios.get(`${base}/streams/${videoId}`, { timeout: 15000, headers: HEADERS });
-      const streams = r.data?.audioStreams || [];
-      if (!streams.length) continue;
-      streams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-      const dl = await axios.get(streams[0].url, { responseType: "arraybuffer", timeout: 60000, headers: HEADERS, maxContentLength: MAX_SIZE });
-      const buf = Buffer.from(dl.data);
-      if (buf.length < MIN_FULL_AUDIO) continue;
-      if (buf.length > 1000) return { buffer: buf, extension: "m4a", mimetype: getMime("m4a"), source: "Piped FULL" };
-    } catch (e) { console.log("[PLAY2 Piped Fail]", base, e.message.slice(0, 80)); continue; }
-  }
-  throw new Error("Piped failed on all instances");
-}
-
-async function downloadSoundCloud(query) {
-  const r = await axios.get(`https://soundcloud.com/search/sounds?q=${encodeURIComponent(query)}`, { headers: HEADERS, timeout: 15000 });
-  const match = r.data.match(/soundcloud\.com\/[^"]+\/[^"\/\s]+/g);
-  if (!match) throw new Error("No SoundCloud result");
-  const url = "https://" + match.find(u => !u.includes("/search") && !u.includes("/tags"));
-  if (!url) throw new Error("No SC url");
-  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "faceless-sc2-"));
-  try {
-    const outTpl = path.join(tmpDir, "audio.%(ext)s");
-    await ytdlp(url, { noWarnings: true, noPlaylist: true, noPart: true, format: "bestaudio/best", output: outTpl });
-    const files = await fs.promises.readdir(tmpDir);
-    const f = files.find(x => x.startsWith("audio.") && !x.endsWith(".part"));
-    if (!f) throw new Error("SC no file");
-    const fp = path.join(tmpDir, f);
-    const stat = await fs.promises.stat(fp);
-    if (!stat.size || stat.size < MIN_FULL_AUDIO) throw new Error("SC preview / too small - rejected");
-    if (stat.size > MAX_SIZE) throw new Error("SC empty / too big");
-    const buf = await fs.promises.readFile(fp);
-    const ext = path.extname(f).slice(1) || "mp3";
-    return { buffer: buf, extension: ext, mimetype: getMime(ext), source: "SoundCloud FULL" };
-  } finally { await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {}); }
-}
-
-async function downloadYtdlpLast(videoUrl) {
-  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "faceless-yt2-"));
-  try {
-    const outTpl = path.join(tmpDir, "audio.%(ext)s");
-    await ytdlp(videoUrl, {
-      noWarnings: true, noPlaylist: true, noPart: true,
-      format: "bestaudio[ext=m4a]/bestaudio/best",
-      output: outTpl,
-      extractorArgs: "youtube:player_client=android,web",
-    });
-    const files = await fs.promises.readdir(tmpDir);
-    const f = files.find(x => x.startsWith("audio.") && !x.endsWith(".part"));
-    if (!f) throw new Error("yt-dlp no file");
-    const fp = path.join(tmpDir, f);
-    const stat = await fs.promises.stat(fp);
-    if (!stat.size || stat.size < MIN_FULL_AUDIO) throw new Error("yt-dlp preview / too small - rejected");
-    if (stat.size > MAX_SIZE) throw new Error("yt-dlp empty / too big");
-    const buf = await fs.promises.readFile(fp);
-    const ext = path.extname(f).slice(1) || "m4a";
-    return { buffer: buf, extension: ext, mimetype: getMime(ext), source: "YouTube FULL" };
-  } finally { await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {}); }
-}
-
-async function downloadAudio(video, query) {
-  const errors = [];
-  try { return await downloadPiped(video.id); } catch (e) { errors.push("Piped: " + e.message.slice(0, 80)); }
-  try { return await downloadSoundCloud(query); } catch (e) { errors.push("SoundCloud: " + e.message.slice(0, 80)); }
-  try { return await downloadYtdlpLast(video.url); } catch (e) { errors.push("yt-dlp: " + e.message.slice(0, 80)); }
-  throw new Error("Full audio not available now. YouTube blocked Render IP.\n[" + errors.join(" | ") + "]\nTry again in 1 min or try another song name.");
-}
-
 async function getThumbnail(url) {
   if (!url) return null;
   try {
@@ -124,7 +46,7 @@ async function getThumbnail(url) {
 module.exports = {
   name: "play2",
   aliases: ["music2", "song2"],
-  desc: "Search and download FULL audio - No Preview - Play2",
+  desc: "Search music - Details + Official Link",
   category: "Download",
   execute: async (a, b, c) => {
     let sock, m, args, ctx;
@@ -148,7 +70,6 @@ module.exports = {
       const video = await ytSearch(query);
       if (!video) return reply("❌ No matching video was found.");
 
-      const title = safeTitle(video.title);
       const artist = video.author || "UNKNOWN";
       const caption =
         `*╔═══ Faceless x bot 」═══❒*\n` +
@@ -162,22 +83,18 @@ module.exports = {
         `*┣◆ ᴄʜᴀɴɴᴇʟ:* ${artist}\n` +
         `*┣◆ ᴅᴜʀᴀᴛɪᴏɴ:* ${video.duration}\n` +
         `*┣◆ ᴠɪᴇᴡs:* ${video.views.toLocaleString()}\n` +
-        `*┣◆ ʟɪɴᴋ:* ${video.url}\n` +
         `*┣◆ ʙᴏᴛ ɴᴀᴍᴇ:* 𝐅𝐀𝐂𝐄𝐋𝐄𝐒𝐒 𝐗 𝐌𝐃\n` +
         `*┣◆ ᴅᴀᴛᴇ:* ${new Date().toLocaleDateString()}\n` +
-        `*╚══════════════════❒*\n` +
+        `*╚══════════════════❒*\n\n` +
+        `▶️ *Play Full Song:*\n${video.url}\n\n` +
+        `Tap link to play - no download needed.\n` +
         `> *◇ ᴘᴏᴡᴇʀᴇᴅ ʙʏ Faceless*`;
 
       const thumbnail = await getThumbnail(video.thumbnail);
       if (thumbnail) await sock.sendMessage(chatId, { image: thumbnail, caption }, quoted);
       else await sock.sendMessage(chatId, { text: caption }, quoted);
 
-      await reply("⏳ Downloading FULL audio... trying Piped → SoundCloud → yt-dlp");
-      const audio = await downloadAudio(video, query);
-      await sock.sendMessage(chatId, { audio: audio.buffer, mimetype: audio.mimetype, fileName: `${title}.${audio.extension}`, ptt: false }, quoted);
       await sock.sendMessage(chatId, { react: { text: "✅", key: m.key } }).catch(() => {});
-      await reply(`✅ Sent via *${audio.source}*`);
-      console.log("[FACELESS PLAY2] Done:", title, "via", audio.source);
     } catch (error) {
       console.error("[FACELESS PLAY2 ERROR]", error?.stack || error);
       return reply(`❌ ᴘʟᴀʏ2 ᴇʀʀᴏʀ\n${String(error?.message || "Unknown").slice(0, 350)}`);
