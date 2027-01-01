@@ -1,32 +1,37 @@
 "use strict";
-// Commands/owner/ban.js - .ban @user / .ban 234... - ONLY ban, no sub
-// FACELESS TECH - Main Owners: 2348071569915 | 2348122029123
+// Commands/owner/ban.js - .ban @user / .ban 234...
+// OWNER = WHOEVER PAIR THE SESSION. No fixed numbers.
 
 const fs = require("fs");
 const path = require("path");
 
 const DB = path.join(process.cwd(), "database");
-const OWNER_FILE = path.join(DB, "owners.json");
 const BAN_FILE = path.join(DB, "banned.json");
 
-const FACELESS_TECH_OWNERS = ["2348071569915", "2348122029123"];
-
-function digits(v) { return String(v || "").split(":")[0].replace(/@.*$/, "").replace(/\D/g, ""); }
+function digits(v) { return String(v || "").split(":")[0].split("@")[0].replace(/\D/g, ""); }
 function readJSON(f, fb) { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return fb; } }
 function writeJSON(f, d) { fs.mkdirSync(DB, { recursive: true }); fs.writeFileSync(f, JSON.stringify(d, null, 2)); }
 
-function isOwner(sock, m, sender, config) {
+// ===== OWNER = PAIRED ACCOUNT ONLY =====
+// sock.user.id / sock.user.lid = the number wey pair the bot
+// If you pair am, na you be owner, you fit ban anybody.
+// If another person pair am, na im be owner.
+function isPairedOwner(sock, m, sender) {
+  const botIds = new Set(
+    [digits(sock?.user?.id), digits(sock?.user?.lid)].filter(Boolean)
+  );
+  if (!botIds.size) return false;
+
+  const senderIds = new Set(
+    [digits(sender), digits(m?.sender), digits(m?.key?.participant), digits(m?.key?.participantAlt)]
+    .filter(Boolean)
+  );
+
+  // fromMe = message come from paired account itself
   if (m?.key?.fromMe || m?.fromMe) return true;
-  const ids = new Set([digits(sender), digits(m?.sender), digits(m?.key?.participant)].filter(Boolean));
-  const owners = new Set([
-    ...FACELESS_TECH_OWNERS,
-    ...readJSON(OWNER_FILE, []).map(digits),
-    ...(config?.mainOwner || []).map(digits),
-    ...[process.env.MAIN_OWNER || "", process.env.OWNER_NUMBER || ""].map(digits).filter(Boolean),
-  ]);
-  if ([...ids].some(id => owners.has(id))) return true;
-  const botIds = [digits(sock.user?.id), digits(sock.user?.lid)].filter(Boolean);
-  return botIds.some(id => ids.has(id));
+
+  for (const id of senderIds) if (botIds.has(id)) return true;
+  return false;
 }
 
 function getContext(m) {
@@ -51,7 +56,7 @@ function getTarget(ctx, args) {
 module.exports = {
   name: "ban",
   aliases: [],
-  desc: "Owner ban user from bot",
+  desc: "Paired owner ban user from bot",
   category: "Owner",
   ownerOnly: true,
   execute: async (a, b, c) => {
@@ -68,8 +73,9 @@ module.exports = {
     }
     if (!reply) reply = async (t) => sock.sendMessage(from, { text: t }, { quoted: m });
 
-    if (!isOwner(sock, m, sender, config)) {
-      return reply("🔐 FACELESS TECH owners only.\n\n📞 2348071569915 | 2348122029123");
+    // ===== ONLY PAIRED PERSON FIT BAN =====
+    if (!isPairedOwner(sock, m, sender)) {
+      return reply("🔐 Only the person wey pair this bot fit ban.");
     }
 
     const ctx = getContext(m);
@@ -80,9 +86,10 @@ module.exports = {
       return reply("Usage:\n.ban @user\n.ban 2348071569915\n\nOr reply to user message with .ban");
     }
 
-    // Cannot ban main owner
-    if (FACELESS_TECH_OWNERS.includes(num)) {
-      return reply("❌ Cannot ban FACELESS TECH main owner.");
+    // Cannot ban yourself (paired owner)
+    const botIds = new Set([digits(sock?.user?.id), digits(sock?.user?.lid)].filter(Boolean));
+    if (botIds.has(num)) {
+      return reply("❌ You cannot ban yourself (paired owner).");
     }
 
     const bans = readJSON(BAN_FILE, []);
